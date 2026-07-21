@@ -61,6 +61,7 @@ func updateDatabase() error {
 	if err != nil {
 		return fmt.Errorf("unable to determine os.UserConfigDir: %w", err)
 	}
+
 	dbPath = filepath.Join(dbPath, "nlookup", "MASTER.txt")
 
 	ctx, stop := signal.NotifyContext(
@@ -80,10 +81,12 @@ func updateDatabase() error {
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			fmt.Fprintln(os.Stderr, "download canceled")
+
 			return err
 		}
 
 		fmt.Fprintln(os.Stderr, "download failed:", err)
+
 		return err
 	}
 
