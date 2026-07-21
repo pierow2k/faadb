@@ -54,6 +54,7 @@ func Execute() {
 
 // init registers command-line flags for the command.
 func init() {
+	rootCmd.Flags().BoolP("brief", "b", false, "Only print summary data")
 	rootCmd.Flags().BoolP("exact", "e", false, "Match search string exactly")
 	rootCmd.Flags().BoolP("update", "u", false, "Update registration database and exit")
 }
@@ -99,11 +100,21 @@ func updateDatabase(dbPath string) error {
 	return nil
 }
 
+func printBriefRecord(records []faadb.Record) {
+	for i, record := range records {
+		fmt.Printf("\n--- Record %d ---\n", i+1)
+		fmt.Printf("N-Number:    N%s\n", record.NNumber)
+		fmt.Printf("Name:        %s\n", record.Name)
+		fmt.Printf("Location:    %s, %s %s\n", record.City, record.State, record.ZipCode)
+		fmt.Printf("Aircraft:    %s (%s)\n", record.MfrMdlCode, record.YearMfr)
+	}
+}
+
 // runFunction is the function that is executed when the root command is called.
 func runFunction(cmd *cobra.Command, arg []string) error {
-	// Parse command-line flags.
-	updateFlag, _ := cmd.Flags().GetBool("update")
+	briefOutput, _ := cmd.Flags().GetBool("brief")
 	exactMatch, _ := cmd.Flags().GetBool("exact")
+	updateFlag, _ := cmd.Flags().GetBool("update")
 
 	dbPath, err := getDatabasePath()
 	if err != nil {
@@ -138,12 +149,11 @@ func runFunction(cmd *cobra.Command, arg []string) error {
 
 	slog.Info("found " + strconv.Itoa(len(records)) + " matching record(s)")
 
-	for i, record := range records {
-		fmt.Printf("\n--- Record %d ---\n", i+1)
-		fmt.Printf("N-Number:    N%s\n", record.NNumber)
-		fmt.Printf("Name:        %s\n", record.Name)
-		fmt.Printf("Location:    %s, %s %s\n", record.City, record.State, record.ZipCode)
-		fmt.Printf("Aircraft:    %s (%s)\n", record.MfrMdlCode, record.YearMfr)
+	if briefOutput {
+		printBriefRecord(records)
+	} else {
+		// Print all fields from result as an ASCII table.
+		printDetailRecord(cmd, records)
 	}
 
 	return nil
