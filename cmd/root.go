@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 
 	"github.com/pierow2k/nlookup/internal/faadb"
@@ -53,17 +54,20 @@ func Execute() {
 
 // init registers command-line flags for the command.
 func init() {
-	rootCmd.Flags().BoolP("update", "u", false, "Update registration database")
+	rootCmd.Flags().BoolP("exact", "e", false, "Match search string exactly")
+	rootCmd.Flags().BoolP("update", "u", false, "Update registration database and exit")
 }
 
-func updateDatabase() error {
+func getDatabasePath() (string, error) {
 	dbPath, err := os.UserConfigDir()
 	if err != nil {
-		return fmt.Errorf("unable to determine os.UserConfigDir: %w", err)
+		return "", fmt.Errorf("unable to determine os.UserConfigDir: %w", err)
 	}
 
-	dbPath = filepath.Join(dbPath, "nlookup", "MASTER.txt")
+	return filepath.Join(dbPath, "nlookup", "MASTER.txt"), nil
+}
 
+func updateDatabase(dbPath string) error {
 	ctx, stop := signal.NotifyContext(
 		context.Background(),
 		os.Interrupt,
@@ -73,7 +77,7 @@ func updateDatabase() error {
 
 	slog.Info("settings", "dbPath", dbPath)
 
-	err = faadb.DownloadMaster(
+	aircraftRecords, err := faadb.DownloadMaster(
 		ctx,
 		"https://registry.faa.gov/database/ReleasableAircraft.zip",
 		dbPath,
@@ -90,19 +94,56 @@ func updateDatabase() error {
 		return fmt.Errorf("download failed: %w", err)
 	}
 
+	slog.Info("database updated successfully", "aircraft records", aircraftRecords)
+
 	return nil
 }
 
 // runFunction is the function that is executed when the root command is called.
-func runFunction(cmd *cobra.Command, _ []string) error {
+func runFunction(cmd *cobra.Command, arg []string) error {
 	// Parse command-line flags.
 	updateFlag, _ := cmd.Flags().GetBool("update")
+	exactMatch, _ := cmd.Flags().GetBool("exact")
+
+	dbPath, err := getDatabasePath()
+	if err != nil {
+		return err
+	}
+
+	slog.Debug("set path to database", "dbPath", dbPath)
 
 	if updateFlag {
-		err := updateDatabase()
+		err := updateDatabase(dbPath)
 		if err != nil {
 			return err
 		}
+
+		return nil
+	}
+
+	nNumber := arg[0]
+
+	records, err := faadb.FindByNNumber(dbPath, nNumber, exactMatch)
+	if err != nil {
+		slog.Error("database search failed", "error", err)
+
+		return fmt.Errorf("search failed: %w", err)
+	}
+
+	if len(records) == 0 {
+		slog.Info("No matching records found", "N-Number", nNumber)
+
+		return nil
+	}
+
+	slog.Info("found " + strconv.Itoa(len(records)) + " matching record(s)")
+
+	for i, record := range records {
+		fmt.Printf("\n--- Record %d ---\n", i+1)
+		fmt.Printf("N-Number:    N%s\n", record.NNumber)
+		fmt.Printf("Name:        %s\n", record.Name)
+		fmt.Printf("Location:    %s, %s %s\n", record.City, record.State, record.ZipCode)
+		fmt.Printf("Aircraft:    %s (%s)\n", record.MfrMdlCode, record.YearMfr)
 	}
 
 	return nil

@@ -65,10 +65,10 @@ var (
 //
 // downloadMaster returns an error if any step in the download,
 // extraction, normalization, or installation process fails.
-func DownloadMaster(ctx context.Context, url, destination string) error {
+func DownloadMaster(ctx context.Context, url, destination string) (int64, error) {
 	zipFile, zipSize, err := downloadToTempZip(ctx, url)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() {
 		zipFile.Close()
@@ -77,17 +77,17 @@ func DownloadMaster(ctx context.Context, url, destination string) error {
 
 	masterEntry, err := findZipEntry(zipFile, zipSize, "MASTER.txt")
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	records, err := extractNormalized(ctx, masterEntry, destination, maxMasterSize)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
-	fmt.Printf("installed %d aircraft records at %s\n", records, destination)
+	// fmt.Printf("installed %d aircraft records at %s\n", records, destination)
 
-	return nil
+	return records, nil
 }
 
 // downloadToTempZip downloads a file from url to a temporary file and
