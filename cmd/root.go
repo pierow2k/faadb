@@ -80,26 +80,29 @@ func updateDatabase() error {
 	)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
-			fmt.Fprintln(os.Stderr, "download canceled")
+			slog.Warn("download canceled")
 
-			return err
+			return fmt.Errorf("download canceled: %w", err)
 		}
 
-		fmt.Fprintln(os.Stderr, "download failed:", err)
+		slog.Warn("download failed")
 
-		return err
+		return fmt.Errorf("download failed: %w", err)
 	}
 
 	return nil
 }
 
 // runFunction is the function that is executed when the root command is called.
-func runFunction(cmd *cobra.Command, args []string) error {
+func runFunction(cmd *cobra.Command, _ []string) error {
 	// Parse command-line flags.
 	updateFlag, _ := cmd.Flags().GetBool("update")
 
 	if updateFlag {
-		updateDatabase()
+		err := updateDatabase()
+		if err != nil {
+			return err
+		}
 	}
 
 	return nil
