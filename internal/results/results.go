@@ -32,7 +32,26 @@ func buildRecordTable(tableData table.Writer, recordNumber int, record faadb.Rec
 	tableData.SetTitle("Record %d", recordNumber)
 	tableData.AppendHeader(table.Row{"Field", "Value"})
 
-	// Section 1: Aircraft Details
+	appendAircraftDetails(tableData, record)
+	appendRegistrantInfo(tableData, record)
+	appendCertificationStatus(tableData, record)
+	appendTechnicalDetails(tableData, record)
+	appendOtherNames(tableData, record.OtherNames[:])
+
+	// Apply column configurations for readability
+	tableData.SetColumnConfigs([]table.ColumnConfig{
+		{
+			Name:     "Field",
+			WidthMin: defaultMinWidth,
+		},
+		{
+			Name:     "Value",
+			WidthMax: defaultMaxWidth,
+		},
+	})
+}
+
+func appendAircraftDetails(tableData table.Writer, record faadb.Record) {
 	tableData.AppendRows([]table.Row{
 		{"N-Number", formatNNumber(record.NNumber)},
 		{"Serial Number", record.SerialNumber},
@@ -41,8 +60,9 @@ func buildRecordTable(tableData table.Writer, recordNumber int, record faadb.Rec
 		{"Year Manufactured", record.YearMfr},
 	})
 	tableData.AppendSeparator()
+}
 
-	// Section 2: Registrant Information
+func appendRegistrantInfo(tableData table.Writer, record faadb.Record) {
 	tableData.AppendRows([]table.Row{
 		{"Registrant Type", record.TypeRegistrant},
 		{"Name", record.Name},
@@ -56,8 +76,9 @@ func buildRecordTable(tableData table.Writer, recordNumber int, record faadb.Rec
 		{"FAA Region", record.Region},
 	})
 	tableData.AppendSeparator()
+}
 
-	// Section 3: Certification and Status
+func appendCertificationStatus(tableData table.Writer, record faadb.Record) {
 	tableData.AppendRows([]table.Row{
 		{"Last Action Date", record.LastActionDate},
 		{"Certificate Issue Date", record.CertIssueDate},
@@ -70,8 +91,9 @@ func buildRecordTable(tableData table.Writer, recordNumber int, record faadb.Rec
 		{"Fractional Owner", record.FractOwner},
 	})
 	tableData.AppendSeparator()
+}
 
-	// Section 4: Technical Details
+func appendTechnicalDetails(tableData table.Writer, record faadb.Record) {
 	tableData.AppendRows([]table.Row{
 		{"Mode S Code", record.ModeSCode},
 		{"Mode S Code (Hex)", record.ModeSCodeHex},
@@ -80,24 +102,13 @@ func buildRecordTable(tableData table.Writer, recordNumber int, record faadb.Rec
 		{"Kit Model", record.KitModel},
 	})
 	tableData.AppendSeparator()
+}
 
-	// Section 5: Other Names (Dynamic Rows)
-	for i, name := range record.OtherNames {
+func appendOtherNames(tableData table.Writer, names []string) {
+	for i, name := range names {
 		tableData.AppendRow(table.Row{
 			fmt.Sprintf("Other Name %d", i+1),
 			name,
 		})
 	}
-
-	// Apply column configurations for readability
-	tableData.SetColumnConfigs([]table.ColumnConfig{
-		{
-			Name:     "Field",
-			WidthMin: defaultMinWidth,
-		},
-		{
-			Name:     "Value",
-			WidthMax: defaultMaxWidth,
-		},
-	})
 }
