@@ -3,8 +3,10 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -100,14 +102,32 @@ func updateDatabase(dbPath string) error {
 	return nil
 }
 
-func printBriefRecord(records []faadb.Record) {
+func WriteBriefResults(writer io.Writer, records []faadb.Record) {
+	totalRecords := len(records)
 	for i, record := range records {
-		fmt.Printf("\n--- Record %d ---\n", i+1)
-		fmt.Printf("N-Number:    N%s\n", record.NNumber)
-		fmt.Printf("Name:        %s\n", record.Name)
-		fmt.Printf("Location:    %s, %s %s\n", record.City, record.State, record.ZipCode)
-		fmt.Printf("Aircraft:    %s (%s)\n", record.MfrMdlCode, record.YearMfr)
+		if totalRecords > 1 {
+			fmt.Printf("--- Record %d of %d ---\n", i+1, totalRecords)
+		}
+
+		fmt.Fprintf(writer, "N-Number: %s\n", formatNNumber(record.NNumber))
+		fmt.Fprintf(writer, "Name:     %s\n", record.Name)
+		fmt.Fprintf(writer, "Location: %s, %s %s\n", record.City, record.State, record.ZipCode)
+		fmt.Fprintf(writer, "Aircraft: %s (%s)\n", record.MfrMdlCode, record.YearMfr)
 	}
+}
+
+// WriteJSON prints the results as JSON.
+// func WriteColorTable(writer io.Writer, records []faadb.Record) error
+// func WriteJSON(records []faadb.Record) error {
+func WriteJSON(writer io.Writer, records []faadb.Record) error {
+	data, err := json.MarshalIndent(records, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshaling JSON: %w", err)
+	}
+
+	fmt.Fprintln(writer, string(data))
+
+	return nil
 }
 
 // runFunction is the function that is executed when the root command is called.
@@ -150,10 +170,25 @@ func runFunction(cmd *cobra.Command, arg []string) error {
 	slog.Info("found " + strconv.Itoa(len(records)) + " matching record(s)")
 
 	if briefOutput {
-		printBriefRecord(records)
+		WriteBriefResults(cmd.OutOrStdout(), records)
 	} else {
-		// Print all fields from result as an ASCII table.
-		printDetailRecord(cmd, records)
+		// Print all fields from result as a color table.
+		// WriteColorTable(cmd.OutOrStdout(), records)
+
+		// Print all fields from result as a text table.
+		// WriteTextTable(cmd.OutOrStdout(), records)
+
+		// Print all fields from result as TSV (Tab-Separated Values).
+		// WriteTSV(cmd.OutOrStdout(), records)
+
+		// Print all fields from result as HTML table.
+		// WriteHTML(cmd.OutOrStdout(), records)
+
+		// Print all fields from result as Markdown table.
+		// WriteMarkdown(cmd.OutOrStdout(), records)
+
+		// Print results as JSON
+		WriteJSON(cmd.OutOrStdout(), records)
 	}
 
 	return nil
