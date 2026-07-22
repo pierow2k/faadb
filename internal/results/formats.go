@@ -1,7 +1,6 @@
 package results
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 
@@ -123,19 +122,6 @@ func WriteBriefResults(writer io.Writer, records []faadb.Record) error {
 		_, _ = fmt.Fprintf(errWrite, "Location: %s, %s %s\n", record.City, record.State, record.ZipCode)
 		_, _ = fmt.Fprintf(errWrite, "Aircraft: %s (%s)\n", record.MfrMdlCode, record.YearMfr)
 	}
-
-	return errWrite.err
-}
-
-// WriteJSON prints the results as JSON.
-func WriteJSON(writer io.Writer, records []faadb.Record) error {
-	data, err := json.MarshalIndent(records, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshaling JSON: %w", err)
-	}
-
-	errWrite := &errWriter{w: writer}
-	_, _ = fmt.Fprintln(errWrite, string(data))
 
 	return errWrite.err
 }
