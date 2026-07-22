@@ -185,21 +185,41 @@ func WriteHTML(writer io.Writer, records []faadb.Record) error {
 	})
 }
 
-// WriteBriefResults writes an smaller subset of records.
-func WriteBriefResults(writer io.Writer, records []faadb.Record) error {
-	totalRecords := len(records)
-	for i, record := range records {
-		if totalRecords > 1 {
-			fmt.Printf("--- Record %d of %d ---\n", i+1, totalRecords)
-		}
+// errWriter wraps an io.Writer and captures the first error encountered.
+type errWriter struct {
+	w   io.Writer
+	err error
+}
 
-		fmt.Fprintf(writer, "N-Number: %s\n", formatNNumber(record.NNumber))
-		fmt.Fprintf(writer, "Name:     %s\n", record.Name)
-		fmt.Fprintf(writer, "Location: %s, %s %s\n", record.City, record.State, record.ZipCode)
-		fmt.Fprintf(writer, "Aircraft: %s (%s)\n", record.MfrMdlCode, record.YearMfr)
+// Write implements io.Writer. After the first error, all writes become no-ops.
+func (ew *errWriter) Write(p []byte) (int, error) {
+	if ew.err != nil {
+		return 0, ew.err
 	}
 
-	return nil
+	n, err := ew.w.Write(p)
+	ew.err = err
+
+	return n, fmt.Errorf("write failed:%w", err)
+}
+
+// WriteBriefResults writes a smaller subset of records.
+func WriteBriefResults(writer io.Writer, records []faadb.Record) error {
+	totalRecords := len(records)
+	errWrite := &errWriter{w: writer}
+
+	for i, record := range records {
+		if totalRecords > 1 {
+			_, _ = fmt.Fprintf(errWrite, "--- Record %d of %d ---\n", i+1, totalRecords)
+		}
+
+		_, _ = fmt.Fprintf(errWrite, "N-Number: %s\n", formatNNumber(record.NNumber))
+		_, _ = fmt.Fprintf(errWrite, "Name:     %s\n", record.Name)
+		_, _ = fmt.Fprintf(errWrite, "Location: %s, %s %s\n", record.City, record.State, record.ZipCode)
+		_, _ = fmt.Fprintf(errWrite, "Aircraft: %s (%s)\n", record.MfrMdlCode, record.YearMfr)
+	}
+
+	return errWrite.err
 }
 
 // WriteJSON prints the results as JSON.
@@ -209,7 +229,8 @@ func WriteJSON(writer io.Writer, records []faadb.Record) error {
 		return fmt.Errorf("marshaling JSON: %w", err)
 	}
 
-	fmt.Fprintln(writer, string(data))
+	errWrite := &errWriter{w: writer}
+	_, _ = fmt.Fprintln(errWrite, string(data))
 
-	return nil
+	return errWrite.err
 }
