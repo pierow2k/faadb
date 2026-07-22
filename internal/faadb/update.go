@@ -23,6 +23,10 @@ const (
 	// registrationDataFile.
 	maxMasterSize int64 = 300 << 20 // 300 MiB
 
+	// maxPercentSizeDifference specifies the percentage difference between
+	// an existing file and the updated file. (Set negative to disable).
+	maxPercentSizeDifference = 20
+
 	// registrationDataFile is the file name of the Aircraft Registration Master File.
 	registrationDataFile = "MASTER.txt"
 
@@ -148,7 +152,7 @@ func Update(ctx context.Context, url, destination string) (int64, error) {
 		return 0, err
 	}
 
-	records, err := extractNormalized(ctx, masterEntry, destination, maxMasterSize)
+	records, err := extractNormalized(ctx, masterEntry, destination, maxMasterSize, maxPercentSizeDifference)
 	if err != nil {
 		return 0, err
 	}
