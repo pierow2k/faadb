@@ -191,7 +191,7 @@ func FindByNNumber(filename, nNumber string, exactMatch bool) ([]Record, error) 
 	if err != nil {
 		return nil, fmt.Errorf("opening file: %w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	// Normalize N-Number by removing 'N' prefix for database comparison
 	nNumber = normalizeNNumber(nNumber)

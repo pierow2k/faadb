@@ -75,7 +75,7 @@ func downloadToTempZip(ctx context.Context, url string) (*os.File, int64, error)
 	if err != nil {
 		return nil, 0, fmt.Errorf("download archive: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, 0, fmt.Errorf("%w:%s", ErrUnexpectedStatus, resp.Status)
@@ -90,7 +90,7 @@ func downloadToTempZip(ctx context.Context, url string) (*os.File, int64, error)
 
 	zipSize, err := io.Copy(zipFile, resp.Body)
 	if err != nil {
-		zipFile.Close()
+		_ = zipFile.Close()
 
 		return nil, 0, fmt.Errorf("save archive: %w", err)
 	}
@@ -139,8 +139,8 @@ func Update(ctx context.Context, url, destination string) (int64, error) {
 		return 0, err
 	}
 	defer func() {
-		zipFile.Close()
-		os.Remove(zipFile.Name())
+		_ = zipFile.Close()
+		_ = os.Remove(zipFile.Name())
 	}()
 
 	masterEntry, err := findZipEntry(zipFile, zipSize, registrationDataFile)

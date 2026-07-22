@@ -93,7 +93,7 @@ func extractNormalized(ctx context.Context, entry *zip.File, destination string,
 	if err != nil {
 		return 0, fmt.Errorf("open %s: %w", entry.Name, err)
 	}
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 
 	destinationDir := filepath.Dir(destination)
 	if err := os.MkdirAll(destinationDir, destinationDirPerms); err != nil {
