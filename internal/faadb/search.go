@@ -1,7 +1,7 @@
 // Package faadb provides utilities for working with FAA aircraft database
-// files. It supports downloading, extracting, and normalizing CSV
-// data from FAA ZIP archives, with a focus on the MASTER.txt aircraft
-// registration database.
+// files. It supports downloading, extracting, and normalizing CSV data
+// from FAA ZIP archives, with a focus on the Aircraft Registration Master
+// File.
 package faadb
 
 import (
@@ -11,9 +11,9 @@ import (
 	"strings"
 )
 
-// Record represents a single aircraft registration from the FAA MASTER.txt
-// database. Each field corresponds to a column in the FAA's published CSV
-// format.
+// Record represents a single aircraft registration from the FAA Aircraft
+// Registration Master File. Each field corresponds to a column in the
+// FAA's published CSV format.
 type Record struct {
 	// NNumber is the aircraft registration number (tail number), e.g., "N12345".
 	NNumber string
@@ -111,11 +111,11 @@ func isMatch(row []string, nNumber string, exactMatch bool) bool {
 	)
 }
 
-// parseRecord converts a CSV row from MASTER.txt into a Record struct.
+// parseRecord converts a CSV row from the Aircraft Registration Master File into a Record struct.
 // It returns nil if the row contains fewer than 33 columns, which is the
 // minimum required to populate all Record fields.
 //
-// The FAA MASTER.txt column layout (0-indexed):
+// The FAA Aircraft Registration Master File column layout (0-indexed):
 //
 //	Columns 0-23:  Core registration fields (NNumber through AirWorthDate)
 //	Columns 24-27: Additional registrant names (OtherNames[0] through OtherNames[3])
@@ -172,13 +172,14 @@ func parseRecord(row []string) *Record {
 	return record
 }
 
-// FindByNNumber searches a MASTER.txt file for aircraft registrations matching
-// the specified N-Number. When exactMatch is true, the search performs an exact
-// case-insensitive match. When false, it returns records where the N-Number
-// contains the search string as a substring.
+// FindByNNumber searches an Aircraft Registration Master File file for
+// aircraft registrations matching the specified N-Number. When exactMatch
+// is true, the search performs an exact case-insensitive match. When
+// false, it returns records where the N-Number contains the search string
+// as a substring.
 //
 // Parameters:
-//   - filename: Path to the MASTER.txt CSV file
+//   - filename: Path to the Aircraft Registration Master File CSV file
 //   - nNumber: Aircraft registration number to search for (with or without 'N' prefix)
 //   - exactMatch: If true, requires exact N-Number match; if false, allows partial matches
 //

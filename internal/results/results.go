@@ -186,7 +186,7 @@ func WriteHTML(writer io.Writer, records []faadb.Record) error {
 }
 
 // WriteBriefResults writes an smaller subset of records.
-func WriteBriefResults(writer io.Writer, records []faadb.Record) {
+func WriteBriefResults(writer io.Writer, records []faadb.Record) error {
 	totalRecords := len(records)
 	for i, record := range records {
 		if totalRecords > 1 {
@@ -198,6 +198,8 @@ func WriteBriefResults(writer io.Writer, records []faadb.Record) {
 		fmt.Fprintf(writer, "Location: %s, %s %s\n", record.City, record.State, record.ZipCode)
 		fmt.Fprintf(writer, "Aircraft: %s (%s)\n", record.MfrMdlCode, record.YearMfr)
 	}
+
+	return nil
 }
 
 // WriteJSON prints the results as JSON.

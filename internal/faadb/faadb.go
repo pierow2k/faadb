@@ -1,7 +1,7 @@
 // Package faadb provides utilities for working with FAA aircraft database
-// files. It supports downloading, extracting, and normalizing CSV
-// data from FAA ZIP archives, with a focus on the MASTER.txt aircraft
-// registration database.
+// files. It supports downloading, extracting, and normalizing CSV data
+// from FAA ZIP archives, with a focus on the Aircraft Registration Master
+// File.
 package faadb
 
 import (
@@ -15,20 +15,25 @@ import (
 	"path/filepath"
 )
 
-// maxMasterSize is the maximum expected file size of the uncompressed
-// MASTER.txt file.
-const maxMasterSize int64 = 300 << 20 // 300 MiB
+const (
+	// destinationDirPerms is the permission mode used when creating
+	// destination directories (rwxr-x---).
+	destinationDirPerms os.FileMode = 0o750
 
-// userAgent is the HTTP User-Agent header sent with download requests.
-// Some servers reject requests with Go's default user agent, so this
-// mimics a common browser to ensure successful downloads.
-const userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
-	"AppleWebKit/537.36 (KHTML, like Gecko) " +
-	"Chrome/114.0.0.0 Safari/537.36"
+	// maxMasterSize is the maximum expected file size of the uncompressed
+	// registrationDataFile.
+	maxMasterSize int64 = 300 << 20 // 300 MiB
 
-// destinationDirPerms is the permission mode used when creating
-// destination directories (rwxr-x---).
-const destinationDirPerms os.FileMode = 0o750
+	// registrationDataFile is the file name of the Aircraft Registration Master File.
+	registrationDataFile = "MASTER.txt"
+
+	// userAgent is the HTTP User-Agent header sent with download requests.
+	// Some servers reject requests with Go's default user agent, so this
+	// mimics a common browser to ensure successful downloads.
+	userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
+		"AppleWebKit/537.36 (KHTML, like Gecko) " +
+		"Chrome/114.0.0.0 Safari/537.36"
+)
 
 var (
 	// ErrFileIsADirectory is returned when a ZIP archive entry expected
@@ -52,20 +57,20 @@ var (
 	ErrUnexpectedStatus = errors.New("unexpected HTTP status")
 )
 
-// DownloadMaster downloads the FAA aircraft database archive from url,
-// extracts and normalizes the MASTER.txt file, and saves the result to
-// destination. The function performs an atomic install by writing to a
-// temporary file first, then renaming it to destination only after
-// successful processing.
+// DownloadFAAData downloads the FAA aircraft database archive from url,
+// extracts and normalizes the Aircraft Registration Master File, and saves
+// the result to destination. The function performs an atomic install by
+// writing to a temporary file first, then renaming it to destination only
+// after successful processing.
 //
 // The ctx parameter allows cancellation of the download operation.
 // The url parameter specifies the source ZIP archive location.
 // The destination parameter specifies the output file path for the
-// normalized MASTER.txt data.
+// normalized Aircraft Registration Master File data.
 //
-// downloadMaster returns an error if any step in the download,
+// DownloadFAAData returns an error if any step in the download,
 // extraction, normalization, or installation process fails.
-func DownloadMaster(ctx context.Context, url, destination string) (int64, error) {
+func DownloadFAAData(ctx context.Context, url, destination string) (int64, error) {
 	zipFile, zipSize, err := downloadToTempZip(ctx, url)
 	if err != nil {
 		return 0, err
@@ -75,7 +80,7 @@ func DownloadMaster(ctx context.Context, url, destination string) (int64, error)
 		os.Remove(zipFile.Name())
 	}()
 
-	masterEntry, err := findZipEntry(zipFile, zipSize, "MASTER.txt")
+	masterEntry, err := findZipEntry(zipFile, zipSize, registrationDataFile)
 	if err != nil {
 		return 0, err
 	}

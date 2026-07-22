@@ -15,6 +15,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
+const (
+	dataFileURL = "https://registry.faa.gov/database/ReleasableAircraft.zip"
+	// registrationDataFile is the file name of the local database file.
+	registrationDataFile = "MASTER.txt"
+)
+
 // UpdateCmd is the update sub-command for the nlookup application.
 var UpdateCmd = &cobra.Command{
 	Use:   "update",
@@ -35,7 +41,7 @@ func getDatabasePath() (string, error) {
 		return "", fmt.Errorf("unable to determine os.UserConfigDir: %w", err)
 	}
 
-	return filepath.Join(dbPath, "nlookup", "MASTER.txt"), nil
+	return filepath.Join(dbPath, "nlookup", registrationDataFile), nil
 }
 
 // updateDatabase calls DownloadMaster to download and updated the local
@@ -50,9 +56,9 @@ func updateDatabase(dbPath string) error {
 
 	slog.Info("settings", "dbPath", dbPath)
 
-	aircraftRecords, err := faadb.DownloadMaster(
+	aircraftRecords, err := faadb.DownloadFAAData(
 		ctx,
-		"https://registry.faa.gov/database/ReleasableAircraft.zip",
+		dataFileURL,
 		dbPath,
 	)
 	if err != nil {
