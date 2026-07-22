@@ -85,8 +85,6 @@ func DownloadMaster(ctx context.Context, url, destination string) (int64, error)
 		return 0, err
 	}
 
-	// fmt.Printf("installed %d aircraft records at %s\n", records, destination)
-
 	return records, nil
 }
 

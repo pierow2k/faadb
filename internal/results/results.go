@@ -1,12 +1,21 @@
-package cmd
+// Package results displays results of an nlookup query in a variety of
+// output formats.
+package results
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
 
 	"github.com/jedib0t/go-pretty/v6/table"
 	"github.com/pierow2k/nlookup/internal/faadb"
+)
+
+// Minimum and Maximum table column widths.
+const (
+	defaultMinWidth = 24
+	defaultMaxWidth = 80
 )
 
 // formatNNumber ensures that each nNumber is prefixed with the letter "N".
@@ -86,11 +95,11 @@ func buildRecordTable(t table.Writer, recordNumber int, record faadb.Record) {
 	t.SetColumnConfigs([]table.ColumnConfig{
 		{
 			Name:     "Field",
-			WidthMin: 24,
+			WidthMin: defaultMinWidth,
 		},
 		{
 			Name:     "Value",
-			WidthMax: 80,
+			WidthMax: defaultMaxWidth,
 		},
 	})
 }
@@ -103,15 +112,15 @@ func writeWithFormat(
 	records []faadb.Record,
 	render func(table.Writer) string,
 ) error {
-	for i, record := range records {
-		t := table.NewWriter()
-		buildRecordTable(t, i+1, record)
+	for index, record := range records {
+		table := table.NewWriter()
+		buildRecordTable(table, index+1, record)
 
 		// Render the table for the current record and write to output.
 		// We add a newline after each table to separate records visually.
-		output := render(t)
+		output := render(table)
 		if _, err := fmt.Fprintln(writer, output); err != nil {
-			return err
+			return fmt.Errorf("writer failed:%w", err)
 		}
 	}
 
@@ -121,18 +130,20 @@ func writeWithFormat(
 // WriteColorTable formats and writes the records as a colorized,
 // human-readable text table. This is the default output format.
 func WriteColorTable(writer io.Writer, records []faadb.Record) error {
-	return writeWithFormat(writer, records, func(t table.Writer) string {
-		t.SetStyle(table.StyleColoredBright)
-		return t.Render()
+	return writeWithFormat(writer, records, func(Table table.Writer) string {
+		Table.SetStyle(table.StyleColoredBright)
+
+		return Table.Render()
 	})
 }
 
 // WriteTextTable formats and writes the records as a plain, non-colorized
 // text table. Suitable for environments that do not support ANSI color codes.
 func WriteTextTable(writer io.Writer, records []faadb.Record) error {
-	return writeWithFormat(writer, records, func(t table.Writer) string {
-		t.SetStyle(table.StyleDefault)
-		return t.Render()
+	return writeWithFormat(writer, records, func(Table table.Writer) string {
+		Table.SetStyle(table.StyleDefault)
+
+		return Table.Render()
 	})
 }
 
@@ -140,8 +151,8 @@ func WriteTextTable(writer io.Writer, records []faadb.Record) error {
 // Note: For structured data like this, CSV output will contain one row per field
 // per record, repeating the header for each record block.
 func WriteCSV(writer io.Writer, records []faadb.Record) error {
-	return writeWithFormat(writer, records, func(t table.Writer) string {
-		return t.RenderCSV()
+	return writeWithFormat(writer, records, func(Table table.Writer) string {
+		return Table.RenderCSV()
 	})
 }
 
@@ -154,21 +165,49 @@ func WriteTSV(writer io.Writer, records []faadb.Record) error {
 
 // WriteMarkdown formats and writes the records as a GitHub-flavored Markdown table.
 func WriteMarkdown(writer io.Writer, records []faadb.Record) error {
-	return writeWithFormat(writer, records, func(t table.Writer) string {
-		return t.RenderMarkdown()
+	return writeWithFormat(writer, records, func(Table table.Writer) string {
+		return Table.RenderMarkdown()
 	})
 }
 
 // WriteHTML formats and writes the records as an HTML table.
 // It applies the CSS class "faadb-table" for styling.
 func WriteHTML(writer io.Writer, records []faadb.Record) error {
-	return writeWithFormat(writer, records, func(t table.Writer) string {
-		t.Style().HTML = table.HTMLOptions{
+	return writeWithFormat(writer, records, func(Table table.Writer) string {
+		Table.Style().HTML = table.HTMLOptions{
 			CSSClass:    "faadb-table",
 			EmptyColumn: "&nbsp;",
 			EscapeText:  true,
 			Newline:     "<br/>",
 		}
-		return t.RenderHTML()
+
+		return Table.RenderHTML()
 	})
+}
+
+// WriteBriefResults writes an smaller subset of records.
+func WriteBriefResults(writer io.Writer, records []faadb.Record) {
+	totalRecords := len(records)
+	for i, record := range records {
+		if totalRecords > 1 {
+			fmt.Printf("--- Record %d of %d ---\n", i+1, totalRecords)
+		}
+
+		fmt.Fprintf(writer, "N-Number: %s\n", formatNNumber(record.NNumber))
+		fmt.Fprintf(writer, "Name:     %s\n", record.Name)
+		fmt.Fprintf(writer, "Location: %s, %s %s\n", record.City, record.State, record.ZipCode)
+		fmt.Fprintf(writer, "Aircraft: %s (%s)\n", record.MfrMdlCode, record.YearMfr)
+	}
+}
+
+// WriteJSON prints the results as JSON.
+func WriteJSON(writer io.Writer, records []faadb.Record) error {
+	data, err := json.MarshalIndent(records, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshaling JSON: %w", err)
+	}
+
+	fmt.Fprintln(writer, string(data))
+
+	return nil
 }
