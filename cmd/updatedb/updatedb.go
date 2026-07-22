@@ -56,7 +56,7 @@ func updateDatabase(dbPath string) error {
 
 	slog.Info("settings", "dbPath", dbPath)
 
-	aircraftRecords, err := faadb.DownloadFAAData(
+	aircraftRecords, err := faadb.Update(
 		ctx,
 		dataFileURL,
 		dbPath,

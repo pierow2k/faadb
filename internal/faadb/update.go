@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 )
 
 const (
@@ -56,42 +55,6 @@ var (
 	// receives a response status code other than 200 OK.
 	ErrUnexpectedStatus = errors.New("unexpected HTTP status")
 )
-
-// DownloadFAAData downloads the FAA aircraft database archive from url,
-// extracts and normalizes the Aircraft Registration Master File, and saves
-// the result to destination. The function performs an atomic install by
-// writing to a temporary file first, then renaming it to destination only
-// after successful processing.
-//
-// The ctx parameter allows cancellation of the download operation.
-// The url parameter specifies the source ZIP archive location.
-// The destination parameter specifies the output file path for the
-// normalized Aircraft Registration Master File data.
-//
-// DownloadFAAData returns an error if any step in the download,
-// extraction, normalization, or installation process fails.
-func DownloadFAAData(ctx context.Context, url, destination string) (int64, error) {
-	zipFile, zipSize, err := downloadToTempZip(ctx, url)
-	if err != nil {
-		return 0, err
-	}
-	defer func() {
-		zipFile.Close()
-		os.Remove(zipFile.Name())
-	}()
-
-	masterEntry, err := findZipEntry(zipFile, zipSize, registrationDataFile)
-	if err != nil {
-		return 0, err
-	}
-
-	records, err := extractNormalized(ctx, masterEntry, destination, maxMasterSize)
-	if err != nil {
-		return 0, err
-	}
-
-	return records, nil
-}
 
 // downloadToTempZip downloads a file from url to a temporary file and
 // returns the opened file and its size. The caller is responsible for
@@ -157,87 +120,38 @@ func findZipEntry(zipFile *os.File, zipSize int64, name string) (*zip.File, erro
 	return nil, fmt.Errorf("%w:%s", ErrFileNotInArchive, name)
 }
 
-// extractNormalized extracts entry from a zip archive, normalizes its
-// CSV content, and writes the result to destination. The write is atomic:
-// output is first written to a temporary file, then renamed to destination
-// only after successful completion. The maxSize parameter limits the
-// maximum uncompressed bytes to read from the entry.
+// Update downloads the FAA aircraft database archive from url,
+// extracts and normalizes the Aircraft Registration Master File, and saves
+// the result to destination. The function performs an atomic install by
+// writing to a temporary file first, then renaming it to destination only
+// after successful processing.
 //
-// extractNormalized returns the number of records written and an error
-// if the entry cannot be opened, exceeds maxSize, or if normalization
-// or file operations fail.
-func extractNormalized(ctx context.Context, entry *zip.File, destination string, maxSize int64) (int64, error) {
-	// Validate uncompressed size against the limit using ZIP metadata.
-	// The LimitedReader below provides a runtime safeguard if metadata
-	// is inaccurate or tampered with.
-	if maxSize < 0 || entry.UncompressedSize64 > uint64(maxSize) {
-		return 0, fmt.Errorf(
-			"%w:%s is larger than %d bytes",
-			ErrUncompressedMetaMax,
-			entry.Name,
-			entry.UncompressedSize64,
-		)
-	}
-
-	src, err := entry.Open()
+// The ctx parameter allows cancellation of the download operation.
+// The url parameter specifies the source ZIP archive location.
+// The destination parameter specifies the output file path for the
+// normalized Aircraft Registration Master File data.
+//
+// Update returns an error if any step in the download,
+// extraction, normalization, or installation process fails.
+func Update(ctx context.Context, url, destination string) (int64, error) {
+	zipFile, zipSize, err := downloadToTempZip(ctx, url)
 	if err != nil {
-		return 0, fmt.Errorf("open %s: %w", entry.Name, err)
+		return 0, err
 	}
-	defer src.Close()
-
-	destinationDir := filepath.Dir(destination)
-	if err := os.MkdirAll(destinationDir, destinationDirPerms); err != nil {
-		return 0, fmt.Errorf("create destination directory: %w", err)
-	}
-
-	// Write normalized output to a temporary file in the destination
-	// directory. This enables atomic installation via rename.
-	dst, err := os.CreateTemp(destinationDir, ".MASTER-*.tmp")
-	if err != nil {
-		return 0, fmt.Errorf("create temporary output: %w", err)
-	}
-
-	tempPath := dst.Name()
-	installed := false
-
 	defer func() {
-		_ = dst.Close()
-
-		if !installed {
-			_ = os.Remove(tempPath)
-		}
+		zipFile.Close()
+		os.Remove(zipFile.Name())
 	}()
 
-	// Limit decompressed input to detect files that exceed maxSize.
-	limited := &io.LimitedReader{R: src, N: maxSize + 1}
-
-	// Normalize the CSV data and write to the temporary file.
-	records, err := normalizeCSV(ctx, limited, dst)
+	masterEntry, err := findZipEntry(zipFile, zipSize, registrationDataFile)
 	if err != nil {
-		return 0, fmt.Errorf("normalize %s: %w", entry.Name, err)
+		return 0, err
 	}
 
-	// Reject the file if it reached the size limit during decompression.
-	if limited.N == 0 {
-		return 0, fmt.Errorf("%w:%s exceeds %d bytes", ErrSizeLimitReached, entry.Name, maxSize)
+	records, err := extractNormalized(ctx, masterEntry, destination, maxMasterSize)
+	if err != nil {
+		return 0, err
 	}
-
-	// Persist buffered data to disk before closing the file handle.
-	if err := dst.Sync(); err != nil {
-		return 0, fmt.Errorf("sync normalized %s: %w", entry.Name, err)
-	}
-
-	// Close the file handle before the atomic rename operation.
-	if err := dst.Close(); err != nil {
-		return 0, fmt.Errorf("close normalized %s: %w", entry.Name, err)
-	}
-
-	// Atomically install the normalized file to the destination path.
-	if err := os.Rename(tempPath, destination); err != nil {
-		return 0, fmt.Errorf("install normalized %s: %w", entry.Name, err)
-	}
-
-	installed = true
 
 	return records, nil
 }
