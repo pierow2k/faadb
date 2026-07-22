@@ -51,6 +51,9 @@ func init() {
 	SearchCmd.Flags().BoolVarP(&cfg.OutputJSON, "json", "j", false, "Output as JSON")
 	SearchCmd.Flags().BoolVarP(&cfg.OutputMarkdown, "markdown", "m", false, "Output as Markdown table.")
 	SearchCmd.Flags().BoolVarP(&cfg.OutputTextTable, "text", "t", false, "Output as ASCII text table.")
+	SearchCmd.MarkFlagsMutuallyExclusive(
+		"brief", "color", "html", "json", "markdown", "text",
+	)
 }
 
 // getDatabasePath returns the full path to the internal database file.
