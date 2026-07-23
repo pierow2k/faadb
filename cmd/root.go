@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/pierow2k/nlookup/cmd/search"
+	"github.com/pierow2k/nlookup/cmd/servercmd"
 	"github.com/pierow2k/nlookup/cmd/updatedb"
 	"github.com/spf13/cobra"
 )
@@ -53,4 +54,5 @@ func init() {
 	rootCmd.CompletionOptions.HiddenDefaultCmd = true
 	rootCmd.AddCommand(search.SearchCmd)
 	rootCmd.AddCommand(updatedb.UpdateCmd)
+	rootCmd.AddCommand(servercmd.ServerCmd)
 }
