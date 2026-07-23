@@ -35,7 +35,7 @@ var cfg Config
 var SearchCmd = &cobra.Command{
 	Use:   "search",
 	Short: "Lookup aircraft registration by N-Number",
-	Long: `The search sub-command retrieves aircraft registration information for a
+	Long: `The search command retrieves aircraft registration information for a
 given N-Number.`,
 	Example: `  nlookup search 733T  # All records containing 733T
   nlookup search --exact N1776X # Exact match`,
