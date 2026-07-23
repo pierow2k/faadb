@@ -17,7 +17,8 @@ import (
 const (
 	// destinationDirPerms is the permission mode used when creating
 	// destination directories (rwxr-x---).
-	destinationDirPerms os.FileMode = 0o750
+	//nolint:gofumpt
+	destinationDirPerms os.FileMode = 0750
 
 	// maxMasterSize is the maximum expected file size of the uncompressed
 	// registrationDataFile.
