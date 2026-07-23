@@ -51,12 +51,22 @@ var cfg config
 // ServerCmd is the server sub-command for the nlookup application.
 var ServerCmd = &cobra.Command{
 	Use:   "server",
-	Short: "Starts the nlookup API server",
-	Long:  `The server command starts the API server.`,
+	Short: "Starts the nlookup HTTP API server",
+	Long: `The server command starts the nlookup HTTP API server.
+
+The server provides a RESTful interface for network lookup operations. It supports
+configurable bind address, port, and timeout settings. Trusted proxy configuration
+is available for proper client IP extraction when deployed behind a reverse proxy.
+
+The server handles graceful shutdown on SIGINT and SIGTERM signals, allowing
+in-flight requests to complete before terminating.`,
 	Example: `  nlookup server
-  nlookup server --port 80               # Change the default port
-  nlookup server --address 192.168.1.20  # Change the server address
-  nlookup server --trust 192.168.1.0/24  # Trust
+  nlookup server --port 80
+  nlookup server --address 192.168.1.20 --port 443
+  nlookup server --trust 192.168.1.0/24,10.0.0.0/8
+  nlookup server --trust none
+  nlookup server --debug
+  nlookup server --read-timeout 30s --write-timeout 30s
 `,
 	RunE: runFunction,
 }
