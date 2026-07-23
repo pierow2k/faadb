@@ -70,7 +70,12 @@ func queryDatabase(nNumber string, exactSearch bool) ([]results.JSONRecord, erro
 //
 // Returns:
 //   - *gin.Engine: A configured Gin engine ready to be run
-func New() *gin.Engine {
+func New(debugMode bool) *gin.Engine {
+	if !debugMode {
+		gin.SetMode(gin.ReleaseMode)
+		slog.Info("Starting server in release mode")
+	}
+
 	engine := gin.New()
 	engine.Use(gin.Logger(), gin.Recovery())
 

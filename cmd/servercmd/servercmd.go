@@ -148,13 +148,7 @@ func setTrustedProxies(router *gin.Engine, trustedProxies string) error {
 // termination signal is received or the server fails to start.
 func runFunction(_ *cobra.Command, _ []string) error {
 	// Initialize and configure the Gin engine with API endpoints.
-	router := server.New()
-
-	if cfg.debugMode {
-		gin.SetMode(gin.DebugMode)
-	} else {
-		gin.SetMode(gin.ReleaseMode)
-	}
+	router := server.New(cfg.debugMode)
 
 	err := setTrustedProxies(router, cfg.trustedProxies)
 	if err != nil {
@@ -178,7 +172,7 @@ func runFunction(_ *cobra.Command, _ []string) error {
 	serverErr := make(chan error, 1)
 
 	go func() {
-		slog.Info("starting server", "address", addr)
+		slog.Info("server", "address", addr)
 
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serverErr <- err
