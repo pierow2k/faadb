@@ -88,6 +88,37 @@ func TestRecoverCommittedLog(t *testing.T) {
 	}
 }
 
+func TestRecoveryPreservesConflictingPublishedLog(t *testing.T) {
+	t.Parallel()
+
+	database, path := recoveryFixture(t)
+	ctx := t.Context()
+	source := snapshotFixture(t, replacementNumber)
+
+	prepared, err := refreshDatabase(ctx, database, source, 1, filepath.Dir(path), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const existing = "an unrelated log\n"
+	if err := os.WriteFile(prepared.finalPath, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := finishPendingLog(ctx, database, prepared); !errors.Is(err, errInvalidLog) {
+		t.Fatalf("publication error = %v, want invalid log error", err)
+	}
+
+	published, err := os.ReadFile(prepared.finalPath)
+	if err != nil || string(published) != existing {
+		t.Errorf("conflicting log was changed: got %q, error %v", published, err)
+	}
+
+	if _, err := os.Stat(prepared.tempPath); err != nil {
+		t.Errorf("prepared log is no longer available: %v", err)
+	}
+}
+
 func TestReserveLogFilenameCollision(t *testing.T) {
 	t.Parallel()
 
