@@ -1,0 +1,14 @@
+services:
+  faadb:
+    build: .
+    ports:
+      - "127.0.0.1:8080:8080"
+      # Replace the mapping above to use host port 8081.
+      # - "127.0.0.1:8081:8080"
+    volumes:
+      - type: bind
+        source: ./data
+        target: /data
+        read_only: true
+        bind:
+          create_host_path: false
