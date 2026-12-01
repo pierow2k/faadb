@@ -2,95 +2,55 @@
 package updatedb
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 
 	"github.com/pierow2k/faadb/internal/faafile"
 	"github.com/spf13/cobra"
 )
 
-const (
-	dataFileURL = "https://registry.faa.gov/database/ReleasableAircraft.zip"
-	// registrationDataFile is the file name of the local database file.
-	registrationDataFile = "MASTER.txt"
+const dataFileURL = "https://registry.faa.gov/database/ReleasableAircraft.zip"
+
+var (
+	databasePath   string
+	transactionLog bool
 )
 
-// UpdateCmd is the update sub-command for the faadb application.
+// UpdateCmd downloads the FAA registration data and refreshes the SQLite database.
 var UpdateCmd = &cobra.Command{
 	Use:   "update",
-	Short: "Update the local FAA registration database",
-	Long: `The update command retrieves the most recent copy of the FAA
-registration database and installs it for use by the faadb application.`,
-	Example: `  faadb update`,
-	RunE:    runFunction,
+	Short: "Download FAA registrations and refresh the SQLite database",
+	Example: `  faadb update
+  faadb update --db ./registrations.sqlite --transaction-log`,
+	Args: cobra.NoArgs,
+	RunE: runFunction,
 }
 
-// init registers command-line flags for the command.
 func init() {
+	UpdateCmd.Flags().StringVar(&databasePath, "db", faafile.DefaultDatabasePath, "Path to the registration database")
+	UpdateCmd.Flags().BoolVar(&transactionLog, "transaction-log", false, "Write changes to a timestamped JSON Lines file")
 }
 
-func getDatabasePath() (string, error) {
-	dbPath, err := os.UserConfigDir()
-	if err != nil {
-		return "", fmt.Errorf("unable to determine os.UserConfigDir: %w", err)
-	}
-
-	return filepath.Join(dbPath, "faadb", registrationDataFile), nil
-}
-
-// updateDatabase calls DownloadMaster to download and updated the local
-// aircraft registration database.
-func updateDatabase(dbPath string) error {
-	ctx, stop := signal.NotifyContext(
-		context.Background(),
-		os.Interrupt,
-		syscall.SIGTERM,
-	)
+func runFunction(cmd *cobra.Command, _ []string) error {
+	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	slog.Info("settings", "dbPath", dbPath)
+	slog.InfoContext(ctx, "starting database update", "path", databasePath)
 
-	aircraftRecords, err := faafile.Update(
-		ctx,
-		dataFileURL,
-		dbPath,
-	)
+	result, err := faafile.Update(ctx, http.DefaultClient, dataFileURL, databasePath, transactionLog)
 	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			slog.Warn("download canceled")
-
-			return fmt.Errorf("download canceled: %w", err)
-		}
-
-		slog.Warn("download failed")
-
-		return fmt.Errorf("download failed: %w", err)
+		return fmt.Errorf("update FAA registrations: %w", err)
 	}
 
-	slog.Info("database updated", "aircraft records", aircraftRecords)
+	slog.Info("database updated", "path", databasePath, "aircraft records", result.Records)
 
-	return nil
-}
-
-// runFunction is the function that is executed when the update command is called.
-func runFunction(_ *cobra.Command, _ []string) error {
-	dbPath, err := getDatabasePath()
-	if err != nil {
-		return err
+	if result.LogPath != "" {
+		slog.Info("transaction log written", "path", result.LogPath)
 	}
-
-	err = updateDatabase(dbPath)
-	if err != nil {
-		return err
-	}
-
-	slog.Info("database updated successfully")
 
 	return nil
 }

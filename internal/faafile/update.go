@@ -1,31 +1,29 @@
 // Package faafile provides utilities for working with FAA aircraft database
-// files. It supports downloading, extracting, and normalizing CSV data
-// from FAA ZIP archives, with a focus on the Aircraft Registration Master
-// File.
+// files. It refreshes and queries a SQLite copy of the FAA Aircraft
+// Registration Master File.
 package faafile
 
 import (
 	"archive/zip"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
+	"time"
 )
 
 const (
-	// destinationDirPerms is the permission mode used when creating
-	// destination directories (rwxr-x---).
-	//nolint:gofumpt
-	destinationDirPerms os.FileMode = 0750
-
 	// maxMasterSize is the maximum expected file size of the uncompressed
 	// registrationDataFile.
 	maxMasterSize int64 = 300 << 20 // 300 MiB
 
 	// maxPercentSizeDifference specifies the percentage difference between
-	// an existing file and the updated file. (Set negative to disable).
+	// the previous successful import and the downloaded file.
 	maxPercentSizeDifference = 20
 
 	// registrationDataFile is the file name of the Aircraft Registration Master File.
@@ -68,7 +66,7 @@ var (
 // downloadToTempZip returns an error if the request cannot be created,
 // the download fails, the server returns a non-200 status, or the
 // file cannot be written to disk.
-func downloadToTempZip(ctx context.Context, url string) (*os.File, int64, error) {
+func downloadToTempZip(ctx context.Context, client *http.Client, url string) (*os.File, int64, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, 0, fmt.Errorf("create request: %w", err)
@@ -76,7 +74,7 @@ func downloadToTempZip(ctx context.Context, url string) (*os.File, int64, error)
 
 	req.Header.Set("User-Agent", userAgent)
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("download archive: %w", err)
 	}
@@ -95,7 +93,7 @@ func downloadToTempZip(ctx context.Context, url string) (*os.File, int64, error)
 
 	zipSize, err := io.Copy(zipFile, resp.Body)
 	if err != nil {
-		_ = zipFile.Close()
+		removeTempFile(zipFile)
 
 		return nil, 0, fmt.Errorf("save archive: %w", err)
 	}
@@ -125,38 +123,120 @@ func findZipEntry(zipFile *os.File, zipSize int64, name string) (*zip.File, erro
 	return nil, fmt.Errorf("%w:%s", ErrFileNotInArchive, name)
 }
 
-// Update downloads the FAA aircraft database archive from url,
-// extracts and normalizes the Aircraft Registration Master File, and saves
-// the result to destination. The function performs an atomic install by
-// writing to a temporary file first, then renaming it to destination only
-// after successful processing.
-//
-// The ctx parameter allows cancellation of the download operation.
-// The url parameter specifies the source ZIP archive location.
-// The destination parameter specifies the output file path for the
-// normalized Aircraft Registration Master File data.
-//
-// Update returns an error if any step in the download,
-// extraction, normalization, or installation process fails.
-func Update(ctx context.Context, url, destination string) (int64, error) {
-	zipFile, zipSize, err := downloadToTempZip(ctx, url)
+// UpdateResult describes the newly committed snapshot and its optional log.
+type UpdateResult struct {
+	Records int64
+	LogPath string
+}
+
+// Update downloads and installs a fresh SQLite snapshot, optionally logging
+// changes to the working directory. A log publish error after the commit
+// leaves the prepared log available to the next update of the same database.
+func Update(ctx context.Context, client *http.Client, url, destination string, logChanges bool) (UpdateResult, error) {
+	started := time.Now()
+
+	path, err := filepath.Abs(destination)
 	if err != nil {
-		return 0, err
+		return UpdateResult{}, fmt.Errorf("resolve SQLite database %q: %w", destination, err)
 	}
-	defer func() {
-		_ = zipFile.Close()
-		_ = os.Remove(zipFile.Name())
-	}()
+
+	var logDir string
+	if logChanges {
+		logDir, err = os.Getwd()
+		if err != nil {
+			return UpdateResult{}, fmt.Errorf("resolve transaction log directory: %w", err)
+		}
+	}
+
+	database, err := openUpdateDatabase(ctx, path)
+	if err != nil {
+		return UpdateResult{}, err
+	}
+	defer func() { _ = database.Close() }()
+
+	source, records, err := downloadSnapshot(ctx, client, url)
+	if err != nil {
+		return UpdateResult{}, err
+	}
+	defer removeTempFile(source)
+
+	slog.InfoContext(ctx, "loading registrations into SQLite", "aircraft records", records)
+
+	prepared, err := refreshDatabase(ctx, database, source, records, logDir, started)
+	if err != nil {
+		return UpdateResult{}, fmt.Errorf("refresh SQLite database %q: %w", path, err)
+	}
+
+	result := UpdateResult{Records: records, LogPath: prepared.finalPath}
+	if prepared.finalPath != "" {
+		slog.InfoContext(ctx, "publishing transaction log", "path", prepared.finalPath)
+
+		if err := finishPendingLog(ctx, database, prepared); err != nil {
+			return result, fmt.Errorf("database %q was updated; transaction log is pending at %q for %q: %w",
+				path, prepared.tempPath, prepared.finalPath, err)
+		}
+	}
+
+	return result, nil
+}
+
+func openUpdateDatabase(ctx context.Context, path string) (*sql.DB, error) {
+	database, err := sql.Open("sqlite", sqliteDSN(path, "rwc", "immediate"))
+	if err != nil {
+		return nil, fmt.Errorf("open SQLite database %q: %w", path, err)
+	}
+
+	database.SetMaxOpenConns(1)
+
+	// Recover a committed log before attempting a new download. Keep opening a
+	// missing database lazy so a failed download does not create a file.
+	if _, err := os.Stat(path); err == nil {
+		if err := finishPendingLog(ctx, database, pendingLog{}); err != nil {
+			_ = database.Close()
+
+			return nil, fmt.Errorf("recover previous transaction log: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		_ = database.Close()
+
+		return nil, fmt.Errorf("inspect SQLite database %q: %w", path, err)
+	}
+
+	return database, nil
+}
+
+func downloadSnapshot(ctx context.Context, client *http.Client, url string) (*os.File, int64, error) {
+	slog.InfoContext(ctx, "downloading FAA registration archive")
+
+	zipFile, zipSize, err := downloadToTempZip(ctx, client, url)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer removeTempFile(zipFile)
 
 	masterEntry, err := findZipEntry(zipFile, zipSize, registrationDataFile)
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
 
-	records, err := extractNormalized(ctx, masterEntry, destination, maxMasterSize, maxPercentSizeDifference)
+	source, err := os.CreateTemp("", "faadb-MASTER-*.csv")
 	if err != nil {
-		return 0, err
+		return nil, 0, fmt.Errorf("create temporary CSV: %w", err)
 	}
 
-	return records, nil
+	slog.InfoContext(ctx, "extracting and normalizing FAA registrations")
+
+	records, err := extractNormalized(ctx, masterEntry, source)
+	if err != nil {
+		removeTempFile(source)
+
+		return nil, 0, err
+	}
+
+	return source, records, nil
+}
+
+func removeTempFile(file *os.File) {
+	_ = file.Close()
+	_ = os.Remove(file.Name())
 }

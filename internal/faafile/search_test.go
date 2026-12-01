@@ -1,10 +1,8 @@
 package faafile_test
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/csv"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pierow2k/faadb/cmd/loadcmd"
 	"github.com/pierow2k/faadb/internal/faafile"
 )
 
@@ -35,11 +32,11 @@ func TestFindByNNumber(t *testing.T) {
 
 		want := faafile.Record{
 			NNumber: tailNumber, SerialNumber: "SERIAL", MfrMdlCode: "0012345", EngMfrMdl: "00004",
-			YearMfr: "2001", TypeRegistrant: "1", Name: "Registrant", Street: "Main Street",
+			YearMfr: "2001", TypeRegistrant: "1", Name: fixtureRegistrantName, Street: "Main Street",
 			City: "City", State: "NY", ZipCode: "00123", Region: "E", County: "007", Country: "US",
 			LastActionDate: "20200101", CertIssueDate: "20200102", Certification: "CERT",
 			TypeAircraft: "4", TypeEngine: "5", StatusCode: "V", ModeSCode: "00000001",
-			FractOwner: "N", AirWorthDate: "20200103", OtherNames: [5]string{"First", "Second", "Third", "Fourth", "Fifth"},
+			FractOwner: "N", AirWorthDate: "20200103", OtherNames: [5]string{"First", "Second", "Third", "Fourth", fifthName},
 			ExpirationDate: "20300101", UniqueID: "00001234", KitMfr: "Maker", KitModel: "Model", ModeSCodeHex: "000ABC",
 		}
 		if !slices.Equal(matches, []faafile.Record{want}) {
@@ -111,36 +108,18 @@ func loadSearchFixture(t *testing.T, tailNumber string) string {
 	t.Helper()
 
 	dir := t.TempDir()
-	csvPath := filepath.Join(dir, "MASTER.txt")
 	dbPath := filepath.Join(dir, "registrations #% .sqlite")
 	fullRow := []string{
 		tailNumber, "SERIAL", "0012345", "00004", "2001", "1",
-		"Registrant", "Main Street", "Suite", "City", "NY", "00123", "E", "007", "US",
+		fixtureRegistrantName, "Main Street", "Suite", "City", "NY", "00123", "E", "007", "US",
 		"20200101", "20200102", "CERT", "4", "5", "V", "00000001", "N", "20200103",
-		"First", "Second", "Third", "Fourth", "Fifth", "20300101", "00001234", "Maker", "Model", "000ABC",
+		"First", "Second", "Third", "Fourth", fifthName, "20300101", "00001234", "Maker", "Model", "000ABC",
 	}
 	secondRow := make([]string, len(fullRow))
 	secondRow[0] = "0733TA"
-	header := make([]string, len(fullRow))
-	header[0] = "N-NUMBER"
+	secondRow[30] = "00001235"
 
-	var data bytes.Buffer
-
-	writer := csv.NewWriter(&data)
-	if err := writer.WriteAll([][]string{header, fullRow, secondRow}); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.WriteFile(csvPath, data.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	loadcmd.LoadCMD.SetArgs([]string{"--csv", csvPath, "--db", dbPath})
-	t.Cleanup(func() { loadcmd.LoadCMD.SetArgs(nil) })
-
-	if err := loadcmd.LoadCMD.ExecuteContext(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	updateFixture(t, dbPath, false, fullRow, secondRow)
 
 	return dbPath
 }

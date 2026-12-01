@@ -7,8 +7,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
-
-	_ "modernc.org/sqlite" // SQLite driver
 )
 
 // DefaultDatabasePath is the registration database in the working directory.
@@ -50,72 +48,71 @@ SELECT
     coalesce(m."KIT MFR", ''),
     coalesce(m."KIT MODEL", ''),
     coalesce(m."MODE S CODE HEX", '')
-FROM MASTER AS m
 `
 
 // Record represents a single aircraft registration from the FAA Aircraft
 // Registration Master File.
 type Record struct {
 	// NNumber is the aircraft registration number (tail number), e.g., "N12345".
-	NNumber string
+	NNumber string `json:"nNumber"`
 	// SerialNumber is the manufacturer's assigned serial number for the aircraft.
-	SerialNumber string
+	SerialNumber string `json:"serialNumber"`
 	// MfrMdlCode is the FAA-assigned manufacturer model code.
-	MfrMdlCode string
+	MfrMdlCode string `json:"mfrMdlCode"`
 	// EngMfrMdl is the engine manufacturer and model designation.
-	EngMfrMdl string
+	EngMfrMdl string `json:"engMfrMdl"`
 	// YearMfr is the year of manufacture as a four-digit string.
-	YearMfr string
+	YearMfr string `json:"yearMfr"`
 	// TypeRegistrant classifies the registrant type (e.g., Individual, Corporation).
-	TypeRegistrant string
+	TypeRegistrant string `json:"typeRegistrant"`
 	// Name is the primary registrant's legal name.
-	Name string
+	Name string `json:"name"`
 	// Street is the first line of the registrant's street address.
-	Street string
+	Street string `json:"street"`
 	// Street2 is the second line of the registrant's street address, if applicable.
-	Street2 string
+	Street2 string `json:"street2"`
 	// City is the registrant's city of residence or business.
-	City string
+	City string `json:"city"`
 	// State is the registrant's two-letter state code.
-	State string
+	State string `json:"state"`
 	// ZipCode is the registrant's postal ZIP code.
-	ZipCode string
+	ZipCode string `json:"zipCode"`
 	// Region is the FAA region code where the aircraft is registered.
-	Region string
+	Region string `json:"region"`
 	// County is the registrant's county name.
-	County string
+	County string `json:"county"`
 	// Country is the registrant's three-letter country code.
-	Country string
+	Country string `json:"country"`
 	// LastActionDate is the date of the most recent action on this record (YYYYMMDD).
-	LastActionDate string
+	LastActionDate string `json:"lastActionDate"`
 	// CertIssueDate is the date the certificate was issued (YYYYMMDD).
-	CertIssueDate string
+	CertIssueDate string `json:"certIssueDate"`
 	// Certification is the type of airworthiness certification held.
-	Certification string
+	Certification string `json:"certification"`
 	// TypeAircraft is the aircraft type classification code.
-	TypeAircraft string
+	TypeAircraft string `json:"typeAircraft"`
 	// TypeEngine is the engine type classification code.
-	TypeEngine string
+	TypeEngine string `json:"typeEngine"`
 	// StatusCode indicates the current registration status.
-	StatusCode string
+	StatusCode string `json:"statusCode"`
 	// ModeSCode is the Mode S transponder decimal code.
-	ModeSCode string
+	ModeSCode string `json:"modeSCode"`
 	// FractOwner indicates whether the aircraft has fractional ownership.
-	FractOwner string
+	FractOwner string `json:"fractOwner"`
 	// AirWorthDate is the date the airworthiness certificate was issued.
-	AirWorthDate string
+	AirWorthDate string `json:"airWorthDate"`
 	// OtherNames contains up to five additional registrant names from the FAA record.
-	OtherNames [5]string
+	OtherNames [5]string `json:"otherNames"`
 	// ExpirationDate is the registration expiration date (YYYYMMDD).
-	ExpirationDate string
+	ExpirationDate string `json:"expirationDate"`
 	// UniqueID is the FAA-assigned unique identifier for this record.
-	UniqueID string
+	UniqueID string `json:"uniqueId"`
 	// KitMfr is the kit manufacturer name for amateur-built aircraft.
-	KitMfr string
+	KitMfr string `json:"kitMfr"`
 	// KitModel is the kit model designation for amateur-built aircraft.
-	KitModel string
+	KitModel string `json:"kitModel"`
 	// ModeSCodeHex is the Mode S transponder code in hexadecimal format.
-	ModeSCodeHex string
+	ModeSCodeHex string `json:"modeSCodeHex"`
 }
 
 // normalizeNNumber removes the leading 'N' or 'n' prefix from an aircraft
@@ -140,7 +137,7 @@ func FindByNNumber(ctx context.Context, filename, nNumber string, exactMatch boo
 		return nil, fmt.Errorf("resolving SQLite database %q: %w", filename, err)
 	}
 
-	database, err := sql.Open("sqlite", readOnlyDSN(path))
+	database, err := sql.Open("sqlite", sqliteDSN(path, "ro", ""))
 	if err != nil {
 		return nil, fmt.Errorf("opening SQLite database %q: %w", filename, err)
 	}
@@ -151,10 +148,13 @@ func FindByNNumber(ctx context.Context, filename, nNumber string, exactMatch boo
 		where = `WHERE m."N-NUMBER" COLLATE NOCASE = ?`
 	}
 
-	rows, err := database.QueryContext(ctx, selectRecords+where+` ORDER BY m."ID"`, normalizeNNumber(nNumber))
+	query := selectRecords + "FROM " + masterTable + " AS m " + where + ` ORDER BY m."ID"`
+
+	rows, err := database.QueryContext(ctx, query, normalizeNNumber(nNumber))
 	if err != nil {
 		return nil, fmt.Errorf("querying SQLite database %q: %w", filename, err)
 	}
+
 	defer func() { _ = rows.Close() }()
 
 	var matches []Record
@@ -175,14 +175,19 @@ func FindByNNumber(ctx context.Context, filename, nNumber string, exactMatch boo
 	return matches, nil
 }
 
-func readOnlyDSN(path string) string {
+func sqliteDSN(path, mode, txLock string) string {
 	path = filepath.ToSlash(path)
 	if !strings.HasPrefix(path, "/") {
 		// File URIs put a slash before a Windows drive letter.
 		path = "/" + path
 	}
 
-	dsn := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+	query := url.Values{"mode": {mode}, "_busy_timeout": {"5000"}}
+	if txLock != "" {
+		query.Set("_txlock", txLock)
+	}
+
+	dsn := url.URL{Scheme: "file", Path: path, RawQuery: query.Encode()}
 
 	return dsn.String()
 }
