@@ -2,6 +2,7 @@ package faafile
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -20,7 +21,8 @@ CREATE TABLE IF NOT EXISTS main.faadb_update_state (
     csv_bytes INTEGER NOT NULL,
     pending_path TEXT NOT NULL,
     final_path TEXT NOT NULL,
-    log_sha256 TEXT NOT NULL
+    log_sha256 TEXT NOT NULL,
+    snapshot_revision TEXT NOT NULL DEFAULT ''
 )`
 
 var (
@@ -243,6 +245,7 @@ func installIncoming(ctx context.Context, transaction *sql.Tx, state updateState
 		createMasterSQL(masterTable),
 		"INSERT INTO " + masterTable + " (" + quotedMasterColumns + ") SELECT " + quotedMasterColumns +
 			" FROM " + incomingTable + ` ORDER BY "ID"`,
+		`CREATE INDEX main.master_n_number_nocase ON MASTER ("N-NUMBER" COLLATE NOCASE)`,
 		"DROP TABLE " + incomingTable,
 		createUpdateState,
 	} {
@@ -251,5 +254,43 @@ func installIncoming(ctx context.Context, transaction *sql.Tx, state updateState
 		}
 	}
 
-	return writeUpdateState(ctx, transaction, state)
+	if err := writeUpdateState(ctx, transaction, state); err != nil {
+		return err
+	}
+
+	return writeSnapshotRevision(ctx, transaction)
+}
+
+func hasSnapshotRevision(ctx context.Context, transaction *sql.Tx) (bool, error) {
+	var exists bool
+
+	err := transaction.QueryRowContext(ctx, `SELECT EXISTS (
+	    SELECT 1 FROM pragma_table_info('faadb_update_state', 'main') WHERE name = 'snapshot_revision'
+	)`).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("inspect database snapshot schema: %w", err)
+	}
+
+	return exists, nil
+}
+
+func writeSnapshotRevision(ctx context.Context, transaction *sql.Tx) error {
+	present, err := hasSnapshotRevision(ctx, transaction)
+	if err != nil {
+		return err
+	}
+
+	if !present {
+		const addRevision = `ALTER TABLE main.faadb_update_state ADD COLUMN snapshot_revision TEXT NOT NULL DEFAULT ''`
+		if _, err := transaction.ExecContext(ctx, addRevision); err != nil {
+			return fmt.Errorf("upgrade database snapshot schema: %w", err)
+		}
+	}
+
+	const updateRevision = `UPDATE main.faadb_update_state SET snapshot_revision = ? WHERE id = 1`
+	if _, err := transaction.ExecContext(ctx, updateRevision, rand.Text()); err != nil {
+		return fmt.Errorf("record database snapshot revision: %w", err)
+	}
+
+	return nil
 }

@@ -101,6 +101,19 @@ definitions:
         description: ZipCode is the registrant's postal ZIP code.
         type: string
     type: object
+  server.searchResponse:
+    properties:
+      nextCursor:
+        description: NextCursor is present when there are more matches.
+        type: string
+      records:
+        description: Records contains the matches on this page in import order.
+        items:
+          $ref: '#/definitions/results.JSONRecord'
+        type: array
+    required:
+    - records
+    type: object
 host: localhost:8080
 info:
   contact: {}
@@ -128,7 +141,9 @@ paths:
     get:
       consumes:
       - application/json
-      description: Search for aircraft registration records by N-number
+      description: |-
+        Search for aircraft registrations in import order.
+        To continue, pass nextCursor as cursor with the same term and exact flag.
       parameters:
       - description: Aircraft N-number to search for (1-6 characters)
         in: query
@@ -145,23 +160,44 @@ paths:
         in: query
         name: prettyPrint
         type: boolean
+      - default: 100
+        description: Maximum records per page
+        in: query
+        maximum: 500
+        minimum: 1
+        name: limit
+        type: integer
+      - description: Opaque cursor from the previous response
+        in: query
+        name: cursor
+        type: string
       produces:
       - application/json
       responses:
         "200":
-          description: Matching aircraft records
+          description: Matching registrations and an optional next cursor
           schema:
-            items:
-              $ref: '#/definitions/results.JSONRecord'
-            type: array
+            $ref: '#/definitions/server.searchResponse'
         "400":
-          description: Invalid request parameters
+          description: Invalid term, page limit, or cursor
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "409":
+          description: Snapshot changed, restart without a cursor
           schema:
             additionalProperties:
               type: string
             type: object
         "500":
           description: Internal server error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "503":
+          description: Database requires a refresh with faadb update
           schema:
             additionalProperties:
               type: string

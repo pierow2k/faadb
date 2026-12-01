@@ -88,6 +88,39 @@ func TestRecoverCommittedLog(t *testing.T) {
 	}
 }
 
+func TestLogPublicationPreservesSearchRevision(t *testing.T) {
+	t.Parallel()
+
+	database, path := recoveryFixture(t)
+	ctx := t.Context()
+	source := snapshotFixture(t, replacementNumber)
+
+	prepared, err := refreshDatabase(ctx, database, source, 1, filepath.Dir(path), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const revisionQuery = `SELECT snapshot_revision FROM faadb_update_state WHERE id = 1`
+
+	var before, after string
+
+	if err := database.QueryRowContext(ctx, revisionQuery).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := finishPendingLog(ctx, database, prepared); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := database.QueryRowContext(ctx, revisionQuery).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+
+	if before == "" || before != after {
+		t.Errorf("log publication changed the search revision from %q to %q", before, after)
+	}
+}
+
 func TestRecoveryPreservesConflictingPublishedLog(t *testing.T) {
 	t.Parallel()
 

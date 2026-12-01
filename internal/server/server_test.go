@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,12 +19,20 @@ import (
 const (
 	aircraftSearchPath = "/search"
 	sampleNumber       = "123AB"
+	firstSampleNumber  = "3123C"
 )
+
+type searchPageResponse struct {
+	Records    []results.JSONRecord `json:"records"`
+	NextCursor string               `json:"nextCursor"`
+}
 
 func TestSearchResponses(t *testing.T) {
 	// Constructing a release router sets Gin's process-wide mode. Do that
 	// before this test and its requests are allowed to run in parallel.
-	router := server.New(false, registrationDatabase(t))
+	path, _ := registrationDatabase(t)
+	router := server.New(false, path)
+
 	t.Parallel()
 
 	tests := []struct {
@@ -33,7 +42,7 @@ func TestSearchResponses(t *testing.T) {
 		pretty bool
 	}{
 		{name: "exact with lowercase prefix", query: "?term=n123ab&exact=true", want: []string{sampleNumber}},
-		{name: "substring in import order", query: "?term=123", want: []string{"3123C", sampleNumber}},
+		{name: "substring in import order", query: "?term=123", want: []string{firstSampleNumber, sampleNumber}},
 		{
 			name: "pretty exact result", query: "?term=123AB&exact=true&prettyPrint=true",
 			want: []string{sampleNumber}, pretty: true,
@@ -46,11 +55,15 @@ func TestSearchResponses(t *testing.T) {
 
 			response := request(t, router, aircraftSearchPath+test.query)
 
-			var payload []results.JSONRecord
+			var payload searchPageResponse
 			decodeResponse(t, response, http.StatusOK, &payload)
-			checkSearchRecords(t, payload, test.want)
+			checkSearchRecords(t, payload.Records, test.want)
 
-			if formatted := strings.HasPrefix(response.Body.String(), "[\n"); formatted != test.pretty {
+			if strings.Contains(response.Body.String(), `"nextCursor"`) {
+				t.Error("unexpected cursor on final page")
+			}
+
+			if formatted := strings.HasPrefix(response.Body.String(), "{\n"); formatted != test.pretty {
 				t.Errorf("pretty output = %v, want %v", formatted, test.pretty)
 			}
 		})
@@ -90,9 +103,16 @@ func TestSearchRejectsInvalidParameters(t *testing.T) {
 	}{
 		{"missing term", ""},
 		{"empty term", "?term="},
+		{"prefix only", "?term=N"},
+		{"lowercase prefix only", "?term=n&exact=true"},
 		{"term too long", "?term=1234567"},
 		{"invalid exact flag", "?term=123AB&exact=unknown"},
 		{"invalid pretty flag", "?term=123AB&prettyPrint=unknown"},
+		{"zero limit", "?term=123&limit=0"},
+		{"negative limit", "?term=123&limit=-1"},
+		{"limit above maximum", "?term=123&limit=501"},
+		{"noninteger limit", "?term=123&limit=3.1"},
+		{"malformed cursor", "?term=123&cursor=invalid"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -106,6 +126,76 @@ func TestSearchRejectsInvalidParameters(t *testing.T) {
 				t.Error("expected a validation error in the JSON response")
 			}
 		})
+	}
+}
+
+func TestSearchPagination(t *testing.T) {
+	t.Parallel()
+
+	path, database := registrationDatabase(t)
+	router := server.New(true, path)
+
+	const firstPath = aircraftSearchPath + "?term=123&limit=1"
+
+	var first searchPageResponse
+	decodeResponse(t, request(t, router, firstPath), http.StatusOK, &first)
+	checkSearchRecords(t, first.Records, []string{firstSampleNumber})
+
+	if first.NextCursor == "" {
+		t.Fatal("first page did not return a cursor")
+	}
+
+	cursor := url.QueryEscape(first.NextCursor)
+	continuation := firstPath + "&cursor=" + cursor
+	response := request(t, router, continuation)
+
+	var last searchPageResponse
+	decodeResponse(t, response, http.StatusOK, &last)
+	checkSearchRecords(t, last.Records, []string{sampleNumber})
+
+	if strings.Contains(response.Body.String(), `"nextCursor"`) {
+		t.Error("final page returned a cursor")
+	}
+
+	for _, query := range []string{"?term=123AB", "?term=123&exact=true"} {
+		var failure map[string]string
+
+		response := request(t, router, aircraftSearchPath+query+"&cursor="+cursor)
+		decodeResponse(t, response, http.StatusBadRequest, &failure)
+	}
+
+	if _, err := database.ExecContext(t.Context(), `UPDATE faadb_update_state SET snapshot_revision = 'new'`); err != nil {
+		t.Fatal(err)
+	}
+
+	var failure map[string]string
+	decodeResponse(t, request(t, router, continuation), http.StatusConflict, &failure)
+
+	if !strings.Contains(failure["error"], "restart without a cursor") {
+		t.Errorf("expected a restart instruction, got %v", failure)
+	}
+
+	var restarted searchPageResponse
+	decodeResponse(t, request(t, router, firstPath), http.StatusOK, &restarted)
+	checkSearchRecords(t, restarted.Records, []string{firstSampleNumber})
+}
+
+func TestSearchRequiresUpdatedDatabase(t *testing.T) {
+	t.Parallel()
+
+	path, database := registrationDatabase(t)
+	if _, err := database.ExecContext(t.Context(), `DROP TABLE faadb_update_state`); err != nil {
+		t.Fatal(err)
+	}
+
+	router := server.New(true, path)
+	response := request(t, router, aircraftSearchPath+"?term=123AB&exact=true")
+
+	var failure map[string]string
+	decodeResponse(t, response, http.StatusServiceUnavailable, &failure)
+
+	if !strings.Contains(failure["error"], "faadb update") {
+		t.Errorf("expected an update instruction, got %v", failure)
 	}
 }
 
@@ -186,7 +276,7 @@ func decodeResponse(t *testing.T, response *httptest.ResponseRecorder, status in
 	}
 }
 
-func registrationDatabase(t *testing.T) string {
+func registrationDatabase(t *testing.T) (string, *sql.DB) {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), "registrations.sqlite")
@@ -218,10 +308,17 @@ CREATE TABLE MASTER (
 
 	const insert = `INSERT INTO MASTER ("N-NUMBER", "ZIP CODE", "OTHER NAMES(5)") VALUES (?, ?, ?), (?, ?, ?)`
 
-	_, err = database.ExecContext(t.Context(), insert, "3123C", "", "", sampleNumber, "00123", "Alternate Owner")
+	_, err = database.ExecContext(t.Context(), insert, firstSampleNumber, "", "", sampleNumber, "00123", "Alternate Owner")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	return path
+	const revision = `
+CREATE TABLE faadb_update_state (id INTEGER PRIMARY KEY, snapshot_revision TEXT);
+INSERT INTO faadb_update_state VALUES (1, 'fixture');`
+	if _, err := database.ExecContext(t.Context(), revision); err != nil {
+		t.Fatal(err)
+	}
+
+	return path, database
 }

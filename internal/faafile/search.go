@@ -3,6 +3,7 @@ package faafile
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -11,6 +12,9 @@ import (
 
 // DefaultDatabasePath is the registration database in the working directory.
 const DefaultDatabasePath = "faa_reg.sqlite"
+
+// ErrEmptySearchTerm reports a lookup with no N-number after normalization.
+var ErrEmptySearchTerm = errors.New("enter an N-number or a partial N-number after the optional N prefix")
 
 const selectRecords = `
 SELECT
@@ -120,37 +124,37 @@ type Record struct {
 // FAA database stores numbers without the 'N' prefix in the first column.
 //
 // Example: "N12345" becomes "12345", "n12345" becomes "12345".
-func normalizeNNumber(nNumber string) string {
+func normalizeNNumber(nNumber string) (string, error) {
 	if len(nNumber) > 0 && (nNumber[0] == 'N' || nNumber[0] == 'n') {
-		return nNumber[1:]
+		nNumber = nNumber[1:]
 	}
 
-	return nNumber
+	if nNumber == "" {
+		return "", ErrEmptySearchTerm
+	}
+
+	return nNumber, nil
 }
 
 // FindByNNumber reads matching registrations from a SQLite file in import order.
 // Matching is case-insensitive, ignores a leading N in the term, and uses
 // literal substring matching when exactMatch is false.
 func FindByNNumber(ctx context.Context, filename, nNumber string, exactMatch bool) ([]Record, error) {
-	path, err := filepath.Abs(filename)
+	term, err := normalizeNNumber(nNumber)
 	if err != nil {
-		return nil, fmt.Errorf("resolving SQLite database %q: %w", filename, err)
+		return nil, err
 	}
 
-	database, err := sql.Open("sqlite", sqliteDSN(path, "ro", ""))
+	database, err := openSearchDatabase(filename)
 	if err != nil {
-		return nil, fmt.Errorf("opening SQLite database %q: %w", filename, err)
+		return nil, err
 	}
 	defer func() { _ = database.Close() }()
 
-	where := `WHERE instr(lower(m."N-NUMBER"), lower(?)) > 0`
-	if exactMatch {
-		where = `WHERE m."N-NUMBER" COLLATE NOCASE = ?`
-	}
+	//nolint:gosec // The predicate is chosen from two fixed SQL expressions. The search term is a parameter.
+	query := selectRecords + "FROM " + masterTable + " AS m WHERE " + searchPredicate(exactMatch) + ` ORDER BY m."ID"`
 
-	query := selectRecords + "FROM " + masterTable + " AS m " + where + ` ORDER BY m."ID"`
-
-	rows, err := database.QueryContext(ctx, query, normalizeNNumber(nNumber))
+	rows, err := database.QueryContext(ctx, query, term)
 	if err != nil {
 		return nil, fmt.Errorf("querying SQLite database %q: %w", filename, err)
 	}
@@ -160,7 +164,7 @@ func FindByNNumber(ctx context.Context, filename, nNumber string, exactMatch boo
 	var matches []Record
 
 	for rows.Next() {
-		record, err := scanRecord(rows)
+		record, err := scanRecord(rows, nil)
 		if err != nil {
 			return nil, fmt.Errorf("reading registrations from SQLite database %q: %w", filename, err)
 		}
@@ -173,6 +177,28 @@ func FindByNNumber(ctx context.Context, filename, nNumber string, exactMatch boo
 	}
 
 	return matches, nil
+}
+
+func openSearchDatabase(filename string) (*sql.DB, error) {
+	path, err := filepath.Abs(filename)
+	if err != nil {
+		return nil, fmt.Errorf("resolving SQLite database %q: %w", filename, err)
+	}
+
+	database, err := sql.Open("sqlite", sqliteDSN(path, "ro", ""))
+	if err != nil {
+		return nil, fmt.Errorf("opening SQLite database %q: %w", filename, err)
+	}
+
+	return database, nil
+}
+
+func searchPredicate(exactMatch bool) string {
+	if exactMatch {
+		return `m."N-NUMBER" COLLATE NOCASE = ?`
+	}
+
+	return `instr(lower(m."N-NUMBER"), lower(?)) > 0`
 }
 
 func sqliteDSN(path, mode, txLock string) string {
@@ -192,10 +218,10 @@ func sqliteDSN(path, mode, txLock string) string {
 	return dsn.String()
 }
 
-func scanRecord(rows *sql.Rows) (Record, error) {
+func scanRecord(rows *sql.Rows, rowID *int64) (Record, error) {
 	var record Record
 
-	if err := rows.Scan(
+	destinations := [...]any{
 		&record.NNumber,
 		&record.SerialNumber,
 		&record.MfrMdlCode,
@@ -230,7 +256,15 @@ func scanRecord(rows *sql.Rows) (Record, error) {
 		&record.KitMfr,
 		&record.KitModel,
 		&record.ModeSCodeHex,
-	); err != nil {
+		rowID,
+	}
+
+	fields := destinations[:]
+	if rowID == nil {
+		fields = fields[:len(fields)-1]
+	}
+
+	if err := rows.Scan(fields...); err != nil {
 		return Record{}, fmt.Errorf("scanning row: %w", err)
 	}
 

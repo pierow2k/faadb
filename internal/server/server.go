@@ -4,6 +4,7 @@
 package server
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -77,6 +78,19 @@ type searchRequest struct {
 
 	// PrettyPrint controls whether the JSON output is indented for readability
 	PrettyPrint bool `example:"true" form:"prettyPrint"`
+
+	// Limit controls the number of records per page. A nil value uses the default.
+	Limit *int `example:"100" form:"limit"`
+
+	// Cursor resumes a search from the previous page.
+	Cursor string `form:"cursor"`
+}
+
+type searchResponse struct {
+	// Records contains the matches on this page in import order.
+	Records []results.JSONRecord `binding:"required" json:"records"`
+	// NextCursor is present when there are more matches.
+	NextCursor string `json:"nextCursor,omitempty"`
 }
 
 // searchHandler processes search requests for aircraft registration data.
@@ -84,16 +98,21 @@ type searchRequest struct {
 // results as JSON.
 //
 // @Summary Search aircraft registrations
-// @Description Search for aircraft registration records by N-number
+// @Description Search for aircraft registrations in import order.
+// @Description To continue, pass nextCursor as cursor with the same term and exact flag.
 // @Tags search
 // @Accept json
 // @Produce json
 // @Param term query string true "Aircraft N-number to search for (1-6 characters)" minlength(1) maxlength(6)
 // @Param exact query boolean false "Perform exact match (default: false)"
 // @Param prettyPrint query boolean false "Return indented JSON output"
-// @Success 200 {array} results.JSONRecord "Matching aircraft records"
-// @Failure 400 {object} map[string]string "Invalid request parameters"
+// @Param limit query int false "Maximum records per page" default(100) minimum(1) maximum(500)
+// @Param cursor query string false "Opaque cursor from the previous response"
+// @Success 200 {object} searchResponse "Matching registrations and an optional next cursor"
+// @Failure 400 {object} map[string]string "Invalid term, page limit, or cursor"
+// @Failure 409 {object} map[string]string "Snapshot changed, restart without a cursor"
 // @Failure 500 {object} map[string]string "Internal server error"
+// @Failure 503 {object} map[string]string "Database requires a refresh with faadb update"
 // @Router /search [get].
 func searchHandler(ctx *gin.Context, dbPath string) {
 	var req searchRequest
@@ -103,18 +122,40 @@ func searchHandler(ctx *gin.Context, dbPath string) {
 		return
 	}
 
-	records, err := faafile.FindByNNumber(ctx.Request.Context(), dbPath, req.Term, req.Exact)
+	limit := faafile.DefaultSearchPageSize
+	if req.Limit != nil {
+		limit = *req.Limit
+	}
+
+	page, err := faafile.FindByNNumberPage(ctx.Request.Context(), dbPath, req.Term, req.Exact, limit, req.Cursor)
 	if err != nil {
-		slog.Error("database query failed", "error", err, "term", req.Term)
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "search failed"})
+		writeSearchError(ctx, req.Term, err)
 
 		return
 	}
 
-	searchResult := results.ToJSONRecords(records)
+	searchResult := searchResponse{Records: results.ToJSONRecords(page.Records), NextCursor: page.NextCursor}
 	if req.PrettyPrint {
 		ctx.IndentedJSON(http.StatusOK, searchResult)
 	} else {
 		ctx.JSON(http.StatusOK, searchResult)
 	}
+}
+
+func writeSearchError(ctx *gin.Context, term string, err error) {
+	status, message := http.StatusInternalServerError, "search failed"
+
+	switch {
+	case errors.Is(err, faafile.ErrEmptySearchTerm), errors.Is(err, faafile.ErrInvalidSearchPageSize),
+		errors.Is(err, faafile.ErrInvalidSearchCursor):
+		status, message = http.StatusBadRequest, err.Error()
+	case errors.Is(err, faafile.ErrStaleSearchCursor):
+		status, message = http.StatusConflict, err.Error()
+	case errors.Is(err, faafile.ErrSearchSnapshotUnavailable):
+		status, message = http.StatusServiceUnavailable, err.Error()
+	default:
+		slog.Error("database query failed", "error", err, "term", term)
+	}
+
+	ctx.JSON(status, gin.H{"error": message})
 }

@@ -41,7 +41,7 @@ const docTemplate = `{
         },
         "/search": {
             "get": {
-                "description": "Search for aircraft registration records by N-number",
+                "description": "Search for aircraft registrations in import order.\nTo continue, pass nextCursor as cursor with the same term and exact flag.",
                 "consumes": [
                     "application/json"
                 ],
@@ -73,20 +73,41 @@ const docTemplate = `{
                         "description": "Return indented JSON output",
                         "name": "prettyPrint",
                         "in": "query"
+                    },
+                    {
+                        "maximum": 500,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 100,
+                        "description": "Maximum records per page",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Opaque cursor from the previous response",
+                        "name": "cursor",
+                        "in": "query"
                     }
                 ],
                 "responses": {
                     "200": {
-                        "description": "Matching aircraft records",
+                        "description": "Matching registrations and an optional next cursor",
                         "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/results.JSONRecord"
-                            }
+                            "$ref": "#/definitions/server.searchResponse"
                         }
                     },
                     "400": {
-                        "description": "Invalid request parameters",
+                        "description": "Invalid term, page limit, or cursor",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Snapshot changed, restart without a cursor",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -96,6 +117,15 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal server error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Database requires a refresh with faadb update",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -233,6 +263,25 @@ const docTemplate = `{
                 "zipCode": {
                     "description": "ZipCode is the registrant's postal ZIP code.",
                     "type": "string"
+                }
+            }
+        },
+        "server.searchResponse": {
+            "type": "object",
+            "required": [
+                "records"
+            ],
+            "properties": {
+                "nextCursor": {
+                    "description": "NextCursor is present when there are more matches.",
+                    "type": "string"
+                },
+                "records": {
+                    "description": "Records contains the matches on this page in import order.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/results.JSONRecord"
+                    }
                 }
             }
         }

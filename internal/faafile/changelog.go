@@ -266,7 +266,7 @@ func (stream *registrationStream) next() error {
 		return nil
 	}
 
-	record, err := scanRecord(stream.rows)
+	record, err := scanRecord(stream.rows, nil)
 	if err != nil {
 		return err
 	}
