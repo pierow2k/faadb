@@ -104,7 +104,9 @@ func TestBriefResults(t *testing.T) {
 
 	var output bytes.Buffer
 
-	records := []faafile.Record{sampleRegistration(), {NNumber: "n888x"}, {}}
+	const owner = "Aviation, \"Inc.\"\nFlight Operations"
+
+	records := []faafile.Record{sampleRegistration(), {NNumber: "n888x", Name: owner}, {}}
 	if err := results.WriteBriefResults(&output, records); err != nil {
 		t.Fatal(err)
 	}
@@ -125,9 +127,7 @@ func TestBriefResults(t *testing.T) {
 			"N733TB", "00001234", sampleModeSHex, "1", sampleOwner, sampleCity, "MA", sampleZIPCode,
 			"025", "US", "2001", "0012345", "4",
 		},
-		header,
-		append([]string{"n888x"}, make([]string, len(header)-1)...),
-		header,
+		{"n888x", "", "", "", owner, "", "", "", "", "", "", "", ""},
 		make([]string, len(header)),
 	}
 	if !reflect.DeepEqual(got, want) {

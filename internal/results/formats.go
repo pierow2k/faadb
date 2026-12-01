@@ -1,6 +1,7 @@
 package results
 
 import (
+	"encoding/csv"
 	"fmt"
 	"io"
 
@@ -89,38 +90,34 @@ func WriteHTML(writer io.Writer, records []faafile.Record) error {
 	})
 }
 
-// errWriter wraps an io.Writer and captures the first error encountered.
-type errWriter struct {
-	w   io.Writer
-	err error
-}
-
-// Write implements io.Writer. After the first error, all writes become no-ops.
-func (ew *errWriter) Write(p []byte) (int, error) {
-	if ew.err != nil {
-		return 0, ew.err
-	}
-
-	n, err := ew.w.Write(p)
-	ew.err = err
-
-	return n, fmt.Errorf("write failed:%w", err)
-}
-
-// WriteBriefResults writes a smaller subset of records.
+// WriteBriefResults writes a CSV header and one row per registration.
 func WriteBriefResults(writer io.Writer, records []faafile.Record) error {
-	errWrite := &errWriter{w: writer}
+	output := csv.NewWriter(writer)
+
+	header := []string{
+		"N-Number", "ModeSCode", "ModeSCodeHex", "TypeRegistrant", "Name",
+		"City", "State", "Zip", "County", "Country", "YearMfr", "MfrMdlCode", "Type",
+	}
+	if err := output.Write(header); err != nil {
+		return fmt.Errorf("write brief CSV header: %w", err)
+	}
 
 	for _, record := range records {
-
-		_, _ = fmt.Fprintf(errWrite, "N-Number,ModeSCode,ModeSCodeHex,TypeRegistrant,Name,City,State,Zip,County,Country,YearMfr,MfrMdlCode,Type\n")
-		_, _ = fmt.Fprintf(errWrite, "%s,", formatNNumber(record.NNumber))
-		_, _ = fmt.Fprintf(errWrite, "%s,%s,", record.ModeSCode, record.ModeSCodeHex)
-		_, _ = fmt.Fprintf(errWrite, "%s,%s,", record.TypeRegistrant, record.Name)
-		_, _ = fmt.Fprintf(errWrite, "%s,%s,%s,", record.City, record.State, record.ZipCode)
-		_, _ = fmt.Fprintf(errWrite, "%s,%s,", record.County, record.Country)
-		_, _ = fmt.Fprintf(errWrite, "%s,%s,%s\n", record.YearMfr, record.MfrMdlCode, record.TypeAircraft)
+		row := []string{
+			formatNNumber(record.NNumber), record.ModeSCode, record.ModeSCodeHex, record.TypeRegistrant, record.Name,
+			record.City, record.State, record.ZipCode, record.County, record.Country,
+			record.YearMfr, record.MfrMdlCode, record.TypeAircraft,
+		}
+		if err := output.Write(row); err != nil {
+			return fmt.Errorf("write brief CSV record: %w", err)
+		}
 	}
 
-	return errWrite.err
+	output.Flush()
+
+	if err := output.Error(); err != nil {
+		return fmt.Errorf("flush brief CSV: %w", err)
+	}
+
+	return nil
 }
