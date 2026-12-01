@@ -1,19 +1,60 @@
-// Package faafile provides utilities for working with FAA aircraft database
-// files. It supports downloading, extracting, and normalizing CSV data
-// from FAA ZIP archives, with a focus on the Aircraft Registration Master
-// File.
 package faafile
 
 import (
-	"encoding/csv"
+	"context"
+	"database/sql"
 	"fmt"
-	"os"
+	"net/url"
+	"path/filepath"
 	"strings"
+
+	_ "modernc.org/sqlite" // SQLite driver
 )
 
+// DefaultDatabasePath is the registration database in the working directory.
+const DefaultDatabasePath = "faa_reg.sqlite"
+
+const selectRecords = `
+SELECT
+    coalesce(m."N-NUMBER", ''),
+    coalesce(m."SERIAL NUMBER", ''),
+    coalesce(m."MFR MDL CODE", ''),
+    coalesce(m."ENG MFR MDL", ''),
+    coalesce(m."YEAR MFR", ''),
+    coalesce(m."TYPE REGISTRANT", ''),
+    coalesce(m."NAME", ''),
+    coalesce(m."STREET", ''),
+    coalesce(m."STREET2", ''),
+    coalesce(m."CITY", ''),
+    coalesce(m."STATE", ''),
+    coalesce(m."ZIP CODE", ''),
+    coalesce(m."REGION", ''),
+    coalesce(m."COUNTY", ''),
+    coalesce(m."COUNTRY", ''),
+    coalesce(m."LAST ACTION DATE", ''),
+    coalesce(m."CERT ISSUE DATE", ''),
+    coalesce(m."CERTIFICATION", ''),
+    coalesce(m."TYPE AIRCRAFT", ''),
+    coalesce(m."TYPE ENGINE", ''),
+    coalesce(m."STATUS CODE", ''),
+    coalesce(m."MODE S CODE", ''),
+    coalesce(m."FRACT OWNER", ''),
+    coalesce(m."AIR WORTH DATE", ''),
+    coalesce(m."OTHER NAMES(1)", ''),
+    coalesce(m."OTHER NAMES(2)", ''),
+    coalesce(m."OTHER NAMES(3)", ''),
+    coalesce(m."OTHER NAMES(4)", ''),
+    coalesce(m."OTHER NAMES(5)", ''),
+    coalesce(m."EXPIRATION DATE", ''),
+    coalesce(m."UNIQUE ID", ''),
+    coalesce(m."KIT MFR", ''),
+    coalesce(m."KIT MODEL", ''),
+    coalesce(m."MODE S CODE HEX", '')
+FROM MASTER AS m
+`
+
 // Record represents a single aircraft registration from the FAA Aircraft
-// Registration Master File. Each field corresponds to a column in the
-// FAA's published CSV format.
+// Registration Master File.
 type Record struct {
 	// NNumber is the aircraft registration number (tail number), e.g., "N12345".
 	NNumber string
@@ -63,8 +104,7 @@ type Record struct {
 	FractOwner string
 	// AirWorthDate is the date the airworthiness certificate was issued.
 	AirWorthDate string
-	// OtherNames contains up to four additional registrant names from the FAA record.
-	// Only indices 0-3 are populated from the source file.
+	// OtherNames contains up to five additional registrant names from the FAA record.
 	OtherNames [5]string
 	// ExpirationDate is the registration expiration date (YYYYMMDD).
 	ExpirationDate string
@@ -91,136 +131,103 @@ func normalizeNNumber(nNumber string) string {
 	return nNumber
 }
 
-// isMatch reports whether the first column of a CSV row matches the given
-// N-Number. When exactMatch is true, comparison is exact but case-insensitive.
-// When exactMatch is false, the function performs a case-insensitive partial
-// match, checking if the row's N-Number contains the search string.
-func isMatch(row []string, nNumber string, exactMatch bool) bool {
-	if len(row) == 0 {
-		return false
-	}
-
-	if exactMatch {
-		return strings.EqualFold(row[0], nNumber)
-	}
-
-	// Case-insensitive partial match: check if row contains the search string
-	return strings.Contains(
-		strings.ToLower(row[0]),
-		strings.ToLower(nNumber),
-	)
-}
-
-// parseRecord converts a CSV row from the Aircraft Registration Master File into a Record struct.
-// It returns nil if the row contains fewer than 33 columns, which is the
-// minimum required to populate all Record fields.
-//
-// The FAA Aircraft Registration Master File column layout (0-indexed):
-//
-//	Columns 0-23:  Core registration fields (NNumber through AirWorthDate)
-//	Columns 24-27: Additional registrant names (OtherNames[0] through OtherNames[3])
-//	Column 28:     ExpirationDate
-//	Columns 29-32: Additional fields (UniqueID, KitMfr, KitModel, ModeSCodeHex)
-func parseRecord(row []string) *Record {
-	const minColumns = 33 // Minimum columns required for complete Record population
-	if len(row) < minColumns {
-		return nil
-	}
-
-	record := &Record{
-		NNumber:        row[0],  // N-NUMBER
-		SerialNumber:   row[1],  // SERIAL NUMBER
-		MfrMdlCode:     row[2],  // MFR MDL CODE
-		EngMfrMdl:      row[3],  // ENG MFR MDL
-		YearMfr:        row[4],  // YEAR MFR
-		TypeRegistrant: row[5],  // TYPE REGISTRANT
-		Name:           row[6],  // NAME
-		Street:         row[7],  // STREET
-		Street2:        row[8],  // STREET2
-		City:           row[9],  // CITY
-		State:          row[10], // STATE
-		ZipCode:        row[11], // ZIP CODE
-		Region:         row[12], // REGION
-		County:         row[13], // COUNTY
-		Country:        row[14], // COUNTRY
-		LastActionDate: row[15], // LAST ACTION DATE
-		CertIssueDate:  row[16], // CERT ISSUE DATE
-		Certification:  row[17], // CERTIFICATION
-		TypeAircraft:   row[18], // TYPE AIRCRAFT
-		TypeEngine:     row[19], // TYPE ENGINE
-		StatusCode:     row[20], // STATUS CODE
-		ModeSCode:      row[21], // MODE S CODE
-		FractOwner:     row[22], // FRACT OWNER
-		AirWorthDate:   row[23], // AIR WORTH DATE
-		ExpirationDate: row[28], // EXPIRATION DATE (columns 24-27 are OtherNames)
-		UniqueID:       row[29], // UNIQUE ID
-		KitMfr:         row[30], // KIT MFR
-		KitModel:       row[31], // KIT MODEL
-		ModeSCodeHex:   row[32], // MODE S CODE HEX
-	}
-
-	// Populate OtherNames from columns 24-27.
-	// The FAA database provides four additional registrant name fields.
-	const otherNamesStart = 24
-	for i := range 4 {
-		idx := otherNamesStart + i
-		if idx < len(row) {
-			record.OtherNames[i] = row[idx]
-		}
-	}
-
-	return record
-}
-
-// FindByNNumber searches an Aircraft Registration Master File file for
-// aircraft registrations matching the specified N-Number. When exactMatch
-// is true, the search performs an exact case-insensitive match. When
-// false, it returns records where the N-Number contains the search string
-// as a substring.
-//
-// Parameters:
-//   - filename: Path to the Aircraft Registration Master File CSV file
-//   - nNumber: Aircraft registration number to search for (with or without 'N' prefix)
-//   - exactMatch: If true, requires exact N-Number match; if false, allows partial matches
-//
-// Returns a slice of matching Record values. If no matches are found, returns
-// an empty slice with no error. Returns an error if the file cannot be opened
-// or read.
-func FindByNNumber(filename, nNumber string, exactMatch bool) ([]Record, error) {
-	file, err := os.Open(filename)
+// FindByNNumber reads matching registrations from a SQLite file in import order.
+// Matching is case-insensitive, ignores a leading N in the term, and uses
+// literal substring matching when exactMatch is false.
+func FindByNNumber(ctx context.Context, filename, nNumber string, exactMatch bool) ([]Record, error) {
+	path, err := filepath.Abs(filename)
 	if err != nil {
-		return nil, fmt.Errorf("opening file: %w", err)
+		return nil, fmt.Errorf("resolving SQLite database %q: %w", filename, err)
 	}
-	defer func() { _ = file.Close() }()
 
-	// Normalize N-Number by removing 'N' prefix for database comparison
-	nNumber = normalizeNNumber(nNumber)
-
-	reader := csv.NewReader(file)
-	reader.LazyQuotes = true
-	reader.FieldsPerRecord = -1 // Accept variable field counts per record
-
-	// Skip the header row containing column names
-	if _, err := reader.Read(); err != nil {
-		return nil, fmt.Errorf("reading header: %w", err)
+	database, err := sql.Open("sqlite", readOnlyDSN(path))
+	if err != nil {
+		return nil, fmt.Errorf("opening SQLite database %q: %w", filename, err)
 	}
+	defer func() { _ = database.Close() }()
+
+	where := `WHERE instr(lower(m."N-NUMBER"), lower(?)) > 0`
+	if exactMatch {
+		where = `WHERE m."N-NUMBER" COLLATE NOCASE = ?`
+	}
+
+	rows, err := database.QueryContext(ctx, selectRecords+where+` ORDER BY m."ID"`, normalizeNNumber(nNumber))
+	if err != nil {
+		return nil, fmt.Errorf("querying SQLite database %q: %w", filename, err)
+	}
+	defer func() { _ = rows.Close() }()
 
 	var matches []Record
 
-	for {
-		row, err := reader.Read()
+	for rows.Next() {
+		record, err := scanRecord(rows)
 		if err != nil {
-			break // EOF or unrecoverable error: stop iteration
+			return nil, fmt.Errorf("reading registrations from SQLite database %q: %w", filename, err)
 		}
 
-		if !isMatch(row, nNumber, exactMatch) {
-			continue // Skip rows that don't match the target N-Number
-		}
+		matches = append(matches, record)
+	}
 
-		if record := parseRecord(row); record != nil {
-			matches = append(matches, *record)
-		}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading registrations from SQLite database %q: %w", filename, err)
 	}
 
 	return matches, nil
+}
+
+func readOnlyDSN(path string) string {
+	path = filepath.ToSlash(path)
+	if !strings.HasPrefix(path, "/") {
+		// File URIs put a slash before a Windows drive letter.
+		path = "/" + path
+	}
+
+	dsn := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+
+	return dsn.String()
+}
+
+func scanRecord(rows *sql.Rows) (Record, error) {
+	var record Record
+
+	if err := rows.Scan(
+		&record.NNumber,
+		&record.SerialNumber,
+		&record.MfrMdlCode,
+		&record.EngMfrMdl,
+		&record.YearMfr,
+		&record.TypeRegistrant,
+		&record.Name,
+		&record.Street,
+		&record.Street2,
+		&record.City,
+		&record.State,
+		&record.ZipCode,
+		&record.Region,
+		&record.County,
+		&record.Country,
+		&record.LastActionDate,
+		&record.CertIssueDate,
+		&record.Certification,
+		&record.TypeAircraft,
+		&record.TypeEngine,
+		&record.StatusCode,
+		&record.ModeSCode,
+		&record.FractOwner,
+		&record.AirWorthDate,
+		&record.OtherNames[0],
+		&record.OtherNames[1],
+		&record.OtherNames[2],
+		&record.OtherNames[3],
+		&record.OtherNames[4],
+		&record.ExpirationDate,
+		&record.UniqueID,
+		&record.KitMfr,
+		&record.KitModel,
+		&record.ModeSCodeHex,
+	); err != nil {
+		return Record{}, fmt.Errorf("scanning row: %w", err)
+	}
+
+	return record, nil
 }

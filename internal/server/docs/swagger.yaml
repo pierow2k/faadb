@@ -56,9 +56,8 @@ definitions:
         description: Name is the primary registrant's legal name.
         type: string
       otherNames:
-        description: |-
-          OtherNames contains up to four additional registrant names from the FAA record.
-          Only indices 0-3 are populated from the source file.
+        description: OtherNames contains up to five additional registrant names from
+          the FAA record.
         items:
           type: string
         type: array

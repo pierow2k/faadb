@@ -60,8 +60,7 @@ type JSONRecord struct {
 	FractOwner string `json:"fractOwner"`
 	// AirWorthDate is the date the airworthiness certificate was issued.
 	AirWorthDate string `json:"airWorthDate"`
-	// OtherNames contains up to four additional registrant names from the FAA record.
-	// Only indices 0-3 are populated from the source file.
+	// OtherNames contains up to five additional registrant names from the FAA record.
 	OtherNames []string `json:"otherNames"`
 	// ExpirationDate is the registration expiration date (YYYYMMDD).
 	ExpirationDate string `json:"expirationDate"`

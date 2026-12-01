@@ -4,11 +4,8 @@
 package server
 
 import (
-	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 
 	"github.com/gin-gonic/gin"
 	"github.com/pierow2k/faadb/internal/faafile"
@@ -18,54 +15,8 @@ import (
 	ginSwagger "github.com/swaggo/gin-swagger"
 )
 
-// registrationDataFile is the filename of the FAA aircraft registration database.
-const registrationDataFile = "MASTER.txt"
-
-// getDatabasePath returns the absolute path to the FAA registration database file.
-// The database is stored in the user's configuration directory under the faadb
-// application folder.
-//
-// Returns:
-//   - string: The absolute path to the database file
-//   - error: An error if the user configuration directory cannot be determined
-func getDatabasePath() (string, error) {
-	dbPath, err := os.UserConfigDir()
-	if err != nil {
-		return "", fmt.Errorf("unable to determine os.UserConfigDir: %w", err)
-	}
-
-	return filepath.Join(dbPath, "faadb", registrationDataFile), nil
-}
-
-// queryDatabase searches the FAA database for aircraft records matching the given
-// N-number identifier.
-//
-// Parameters:
-//   - nNumber: The aircraft registration number to search for (e.g., "N12345")
-//   - exactSearch: If true, performs an exact match; if false, performs a partial match
-//
-// Returns:
-//   - []results.JSONRecord: A slice of matching records formatted for JSON export
-//   - error: An error if the database cannot be queried or no records are found
-func queryDatabase(nNumber string, exactSearch bool) ([]results.JSONRecord, error) {
-	dbPath, err := getDatabasePath()
-	if err != nil {
-		return nil, err
-	}
-
-	records, err := faafile.FindByNNumber(dbPath, nNumber, exactSearch)
-	if err != nil {
-		slog.Error("database search failed", "error", err)
-
-		return nil, fmt.Errorf("search failed: %w", err)
-	}
-
-	// Convert internal database records to JSON-serializable DTOs
-	return results.ToJSONRecords(records), nil
-}
-
 // New initializes and returns a new Gin HTTP engine with configured routes and
-// middleware for the faadb API server.
+// middleware for the faadb API server. Searches read from dbPath.
 //
 // The server includes:
 //   - GET /ping: Health check endpoint returning "pong"
@@ -83,7 +34,7 @@ func queryDatabase(nNumber string, exactSearch bool) ([]results.JSONRecord, erro
 //
 // @license.name MIT
 // @license.url https://opensource.org/licenses/MIT
-func New(debugMode bool) *gin.Engine {
+func New(debugMode bool, dbPath string) *gin.Engine {
 	if !debugMode {
 		gin.SetMode(gin.ReleaseMode)
 		slog.Info("Starting server in release mode")
@@ -94,7 +45,9 @@ func New(debugMode bool) *gin.Engine {
 
 	engine.GET("/ping", pingHandler)
 
-	engine.GET("/search", searchHandler)
+	engine.GET("/search", func(ctx *gin.Context) {
+		searchHandler(ctx, dbPath)
+	})
 
 	// Swagger documentation endpoint
 	engine.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
@@ -142,7 +95,7 @@ type searchRequest struct {
 // @Failure 400 {object} map[string]string "Invalid request parameters"
 // @Failure 500 {object} map[string]string "Internal server error"
 // @Router /search [get].
-func searchHandler(ctx *gin.Context) {
+func searchHandler(ctx *gin.Context, dbPath string) {
 	var req searchRequest
 	if err := ctx.ShouldBindQuery(&req); err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -150,16 +103,15 @@ func searchHandler(ctx *gin.Context) {
 		return
 	}
 
-	searchResult, err := queryDatabase(req.Term, req.Exact)
+	records, err := faafile.FindByNNumber(ctx.Request.Context(), dbPath, req.Term, req.Exact)
 	if err != nil {
 		slog.Error("database query failed", "error", err, "term", req.Term)
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "search failed"})
 
 		return
 	}
 
-	// Use indented JSON output if requested for better readability
-	// Empty results are returned as an empty JSON array "[]"
+	searchResult := results.ToJSONRecords(records)
 	if req.PrettyPrint {
 		ctx.IndentedJSON(http.StatusOK, searchResult)
 	} else {

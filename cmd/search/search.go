@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strconv"
 
 	"github.com/pierow2k/faadb/internal/faafile"
@@ -14,18 +12,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// registrationDataFile is the file name of the local database file.
-const registrationDataFile = "MASTER.txt"
-
 // Config holds the application configuration populated from command-line flags.
 type Config struct {
-	ExactSearch      bool // Search for exact match.
-	OutputBrief      bool // Output brief summary results.
-	OutputColorTable bool // Output as color table.
-	OutputHTML       bool // Output as HTML.
-	OutputJSON       bool // Output results as JSON.
-	OutputMarkdown   bool // Output as Markdown table.
-	OutputTextTable  bool // Output as ASCII table.
+	DBPath           string // Path to the registration SQLite database.
+	ExactSearch      bool   // Search for exact match.
+	OutputBrief      bool   // Output brief summary results.
+	OutputColorTable bool   // Output as color table.
+	OutputHTML       bool   // Output as HTML.
+	OutputJSON       bool   // Output results as JSON.
+	OutputMarkdown   bool   // Output as Markdown table.
+	OutputTextTable  bool   // Output as ASCII table.
 }
 
 // cfg is the global configuration instance for the application.
@@ -44,6 +40,7 @@ given N-Number.`,
 
 // init registers command-line flags for the command.
 func init() {
+	SearchCmd.Flags().StringVar(&cfg.DBPath, "db", faafile.DefaultDatabasePath, "Path to the registration SQLite database")
 	SearchCmd.Flags().BoolVarP(&cfg.ExactSearch, "exact", "e", false, "Search term must match exactly.")
 	SearchCmd.Flags().BoolVarP(&cfg.OutputBrief, "brief", "b", false, "Output brief summary results")
 	SearchCmd.Flags().BoolVarP(&cfg.OutputColorTable, "color", "c", false, "Output as color table")
@@ -54,16 +51,6 @@ func init() {
 	SearchCmd.MarkFlagsMutuallyExclusive(
 		"brief", "color", "html", "json", "markdown", "text",
 	)
-}
-
-// getDatabasePath returns the full path to the internal database file.
-func getDatabasePath() (string, error) {
-	dbPath, err := os.UserConfigDir()
-	if err != nil {
-		return "", fmt.Errorf("unable to determine os.UserConfigDir: %w", err)
-	}
-
-	return filepath.Join(dbPath, "faadb", registrationDataFile), nil
 }
 
 // writeFormattedResults writes results in the selected output format.
@@ -94,16 +81,11 @@ func writeFormattedResults(writer io.Writer, records []faafile.Record) error {
 
 // runFunction is the function that is executed when the root command is called.
 func runFunction(cmd *cobra.Command, arg []string) error {
-	dbPath, err := getDatabasePath()
-	if err != nil {
-		return err
-	}
-
-	slog.Debug("set path to database", "dbPath", dbPath)
+	slog.Debug("set path to database", "dbPath", cfg.DBPath)
 
 	nNumber := arg[0]
 
-	records, err := faafile.FindByNNumber(dbPath, nNumber, cfg.ExactSearch)
+	records, err := faafile.FindByNNumber(cmd.Context(), cfg.DBPath, nNumber, cfg.ExactSearch)
 	if err != nil {
 		slog.Error("database search failed", "error", err)
 

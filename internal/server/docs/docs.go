@@ -180,7 +180,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "otherNames": {
-                    "description": "OtherNames contains up to four additional registrant names from the FAA record.\nOnly indices 0-3 are populated from the source file.",
+                    "description": "OtherNames contains up to five additional registrant names from the FAA record.",
                     "type": "array",
                     "items": {
                         "type": "string"

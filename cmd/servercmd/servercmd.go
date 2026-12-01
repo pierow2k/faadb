@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/pierow2k/faadb/internal/faafile"
 	"github.com/pierow2k/faadb/internal/server"
 	"github.com/spf13/cobra"
 )
@@ -37,6 +38,7 @@ var errInvalidProxy = errors.New("invalid CIDR")
 
 // config holds the application configuration populated from command-line flags.
 type config struct {
+	dbPath         string        // Path to the registration SQLite database
 	debugMode      bool          // Run gin in debug mode
 	readTimeout    time.Duration // Timeout for reading entire request
 	serverAddress  string        // Server address
@@ -73,6 +75,7 @@ in-flight requests to complete before terminating.`,
 
 // init registers command-line flags for the server command.
 func init() {
+	ServerCmd.Flags().StringVar(&cfg.dbPath, "db", faafile.DefaultDatabasePath, "Path to the registration SQLite database")
 	ServerCmd.Flags().StringVarP(&cfg.serverAddress, "address", "a", defaultServerAddress, "Server address.")
 	ServerCmd.Flags().BoolVarP(&cfg.debugMode, "debug", "d", false, "Run server in debug mode.")
 	ServerCmd.Flags().StringVarP(&cfg.serverPort, "port", "p", defaultServerPort, "Server port.")
@@ -148,7 +151,7 @@ func setTrustedProxies(router *gin.Engine, trustedProxies string) error {
 // termination signal is received or the server fails to start.
 func runFunction(_ *cobra.Command, _ []string) error {
 	// Initialize and configure the Gin engine with API endpoints.
-	router := server.New(cfg.debugMode)
+	router := server.New(cfg.debugMode, cfg.dbPath)
 
 	err := setTrustedProxies(router, cfg.trustedProxies)
 	if err != nil {
