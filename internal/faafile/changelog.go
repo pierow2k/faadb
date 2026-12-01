@@ -18,14 +18,15 @@ import (
 )
 
 const (
-	logTimestamp          = "2006-01-02_15-04-05.000000000-0700"
-	logPermissions        = 0o600
-	uniqueIDOrder         = ` AS m ORDER BY CAST(m."UNIQUE ID" AS TEXT) COLLATE BINARY`
-	previousRegistrations = selectRecords + "FROM " + masterTable + uniqueIDOrder
-	incomingRegistrations = selectRecords + "FROM " + incomingTable + uniqueIDOrder
+	logTimestamp   = "2006-01-02_15-04-05.000000000-0700"
+	logPermissions = 0o600
+	uniqueIDOrder  = ` AS m ORDER BY CAST(m."UNIQUE ID" AS TEXT) COLLATE BINARY`
 )
 
 var (
+	previousRegistrations = selectRecords + "FROM " + masterTable + uniqueIDOrder
+	incomingRegistrations = selectRecords + "FROM " + incomingTable + uniqueIDOrder
+
 	errInvalidLog        = errors.New("invalid transaction log")
 	errInvalidSnapshotID = errors.New("blank or duplicate FAA unique ID in registration snapshot")
 )

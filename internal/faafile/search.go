@@ -16,43 +16,16 @@ const DefaultDatabasePath = "faa_reg.sqlite"
 // ErrEmptySearchTerm reports a lookup with no N-number after normalization.
 var ErrEmptySearchTerm = errors.New("enter an N-number or a partial N-number after the optional N prefix")
 
-const selectRecords = `
-SELECT
-    coalesce(m."N-NUMBER", ''),
-    coalesce(m."SERIAL NUMBER", ''),
-    coalesce(m."MFR MDL CODE", ''),
-    coalesce(m."ENG MFR MDL", ''),
-    coalesce(m."YEAR MFR", ''),
-    coalesce(m."TYPE REGISTRANT", ''),
-    coalesce(m."NAME", ''),
-    coalesce(m."STREET", ''),
-    coalesce(m."STREET2", ''),
-    coalesce(m."CITY", ''),
-    coalesce(m."STATE", ''),
-    coalesce(m."ZIP CODE", ''),
-    coalesce(m."REGION", ''),
-    coalesce(m."COUNTY", ''),
-    coalesce(m."COUNTRY", ''),
-    coalesce(m."LAST ACTION DATE", ''),
-    coalesce(m."CERT ISSUE DATE", ''),
-    coalesce(m."CERTIFICATION", ''),
-    coalesce(m."TYPE AIRCRAFT", ''),
-    coalesce(m."TYPE ENGINE", ''),
-    coalesce(m."STATUS CODE", ''),
-    coalesce(m."MODE S CODE", ''),
-    coalesce(m."FRACT OWNER", ''),
-    coalesce(m."AIR WORTH DATE", ''),
-    coalesce(m."OTHER NAMES(1)", ''),
-    coalesce(m."OTHER NAMES(2)", ''),
-    coalesce(m."OTHER NAMES(3)", ''),
-    coalesce(m."OTHER NAMES(4)", ''),
-    coalesce(m."OTHER NAMES(5)", ''),
-    coalesce(m."EXPIRATION DATE", ''),
-    coalesce(m."UNIQUE ID", ''),
-    coalesce(m."KIT MFR", ''),
-    coalesce(m."KIT MODEL", ''),
-    coalesce(m."MODE S CODE HEX", '')
-`
+var selectRecords = recordProjection()
+
+func recordProjection() string {
+	columns := make([]string, len(masterColumns))
+	for index, name := range masterColumns {
+		columns[index] = `coalesce(m."` + name + `", '')`
+	}
+
+	return "SELECT " + strings.Join(columns, ", ") + " "
+}
 
 // Record represents a single aircraft registration from the FAA Aircraft
 // Registration Master File.
@@ -221,7 +194,8 @@ func sqliteDSN(path, mode, txLock string) string {
 func scanRecord(rows *sql.Rows, rowID *int64) (Record, error) {
 	var record Record
 
-	destinations := [...]any{
+	// Keep the destinations in masterColumns order, followed by the optional row ID.
+	destinations := [len(masterColumns) + 1]any{
 		&record.NNumber,
 		&record.SerialNumber,
 		&record.MfrMdlCode,

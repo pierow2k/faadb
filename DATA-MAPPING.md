@@ -49,5 +49,6 @@ sqlite3 -readonly faa_reg.sqlite '.schema MASTER'
 sqlite3 -readonly faa_reg.sqlite 'SELECT COUNT(*) FROM MASTER;'
 ```
 
-When you change the field mapping, update `masterColumns` and keep the
-`selectRecords` column order aligned with `scanRecord`. [Importer](internal/faafile/import.go) · [Search projection](internal/faafile/search.go)
+When you change the field mapping, update `masterColumns`, which also defines
+the search projection. Keep the `scanRecord` destinations in the same order.
+[Importer](internal/faafile/import.go) · [Search projection](internal/faafile/search.go)

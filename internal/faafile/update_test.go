@@ -148,7 +148,7 @@ func TestUpdateTransactionLog(t *testing.T) {
 
 	unchanged := fixtureRow("00000001", "100AA")
 	before := fixtureRow("00000002", "200AA")
-	deleted := fixtureRow("00000003", "300AA")
+	deleted, removed := fullRegistrationFixture("00000003", "300AA")
 	started := time.Now()
 	first := updateFixture(t, faafile.DefaultDatabasePath, true, deleted, before, unchanged)
 	finished := time.Now()
@@ -161,7 +161,13 @@ func TestUpdateTransactionLog(t *testing.T) {
 	after := fixtureRow("00000002", "201AA")
 	added := fixtureRow("00000004", "400AA")
 	next := updateFixture(t, faafile.DefaultDatabasePath, true, unchanged, after, added)
-	checkRefreshLog(t, readFixtureLog(t, next.LogPath))
+	changes := readFixtureLog(t, next.LogPath)
+	checkRefreshLog(t, changes)
+
+	if changes[1].Before == nil || *changes[1].Before != removed {
+		t.Errorf("deleted registration = %+v, want %+v", changes[1].Before, removed)
+	}
+
 	checkSearch(t, router, "200AA", false)
 	checkSearch(t, router, "201AA", true)
 

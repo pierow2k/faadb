@@ -14,13 +14,13 @@ import (
 	"github.com/pierow2k/faadb/internal/faafile"
 )
 
-func TestFindByNNumber(t *testing.T) {
+func TestFindByNNumberRecordMapping(t *testing.T) {
 	t.Parallel()
 
 	const tailNumber = "733Tb"
 
 	filename := loadSearchFixture(t, tailNumber)
-	fixtureExec(t, filename, `UPDATE MASTER SET STREET2 = NULL WHERE ID = 1`)
+	fixtureExec(t, filename, `UPDATE MASTER SET STREET2 = NULL WHERE ID = 2`)
 
 	t.Run("exact record", func(t *testing.T) {
 		t.Parallel()
@@ -30,19 +30,32 @@ func TestFindByNNumber(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		want := faafile.Record{
-			NNumber: tailNumber, SerialNumber: "SERIAL", MfrMdlCode: "0012345", EngMfrMdl: "00004",
-			YearMfr: "2001", TypeRegistrant: "1", Name: fixtureRegistrantName, Street: "Main Street",
-			City: "City", State: "NY", ZipCode: "00123", Region: "E", County: "007", Country: "US",
-			LastActionDate: "20200101", CertIssueDate: "20200102", Certification: "CERT",
-			TypeAircraft: "4", TypeEngine: "5", StatusCode: "V", ModeSCode: "00000001",
-			FractOwner: "N", AirWorthDate: "20200103", OtherNames: [5]string{"First", "Second", "Third", "Fourth", fifthName},
-			ExpirationDate: "20300101", UniqueID: "00001234", KitMfr: "Maker", KitModel: "Model", ModeSCodeHex: "000ABC",
-		}
+		_, want := fullRegistrationFixture("00001234", tailNumber)
 		if !slices.Equal(matches, []faafile.Record{want}) {
 			t.Errorf("got %+v, want %+v", matches, want)
 		}
 	})
+
+	t.Run("nullable field", func(t *testing.T) {
+		t.Parallel()
+
+		matches, err := faafile.FindByNNumber(t.Context(), filename, "0733TA", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if len(matches) != 1 || matches[0].Street2 != "" {
+			t.Fatalf("expected a registration with an empty second address line, got %+v", matches)
+		}
+	})
+}
+
+func TestFindByNNumber(t *testing.T) {
+	t.Parallel()
+
+	const tailNumber = "733Tb"
+
+	filename := loadSearchFixture(t, tailNumber)
 
 	tests := []struct {
 		name  string
@@ -109,12 +122,7 @@ func loadSearchFixture(t *testing.T, tailNumber string) string {
 
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "registrations #% .sqlite")
-	fullRow := []string{
-		tailNumber, "SERIAL", "0012345", "00004", "2001", "1",
-		fixtureRegistrantName, "Main Street", "Suite", "City", "NY", "00123", "E", "007", "US",
-		"20200101", "20200102", "CERT", "4", "5", "V", "00000001", "N", "20200103",
-		"First", "Second", "Third", "Fourth", fifthName, "20300101", "00001234", "Maker", "Model", "000ABC",
-	}
+	fullRow, _ := fullRegistrationFixture("00001234", tailNumber)
 	secondRow := make([]string, len(fullRow))
 	secondRow[0] = "0733TA"
 	secondRow[30] = "00001235"
@@ -122,6 +130,26 @@ func loadSearchFixture(t *testing.T, tailNumber string) string {
 	updateFixture(t, dbPath, false, fullRow, secondRow)
 
 	return dbPath
+}
+
+func fullRegistrationFixture(uid, tailNumber string) ([]string, faafile.Record) {
+	fullRow := []string{
+		tailNumber, "SERIAL", "0012345", "00004", "2001", "1",
+		fixtureRegistrantName, "Main Street", "Suite", "City", "NY", "00123", "E", "007", "US",
+		"20200101", "20200102", "CERT", "4", "5", "V", "00000001", "N", "20200103",
+		"First", "Second", "Third", "Fourth", fifthName, "20300101", uid, "Maker", "Model", "000ABC",
+	}
+	want := faafile.Record{
+		NNumber: tailNumber, SerialNumber: "SERIAL", MfrMdlCode: "0012345", EngMfrMdl: "00004",
+		YearMfr: "2001", TypeRegistrant: "1", Name: fixtureRegistrantName, Street: "Main Street", Street2: "Suite",
+		City: "City", State: "NY", ZipCode: "00123", Region: "E", County: "007", Country: "US",
+		LastActionDate: "20200101", CertIssueDate: "20200102", Certification: "CERT",
+		TypeAircraft: "4", TypeEngine: "5", StatusCode: "V", ModeSCode: "00000001",
+		FractOwner: "N", AirWorthDate: "20200103", OtherNames: [5]string{"First", "Second", "Third", "Fourth", fifthName},
+		ExpirationDate: "20300101", UniqueID: uid, KitMfr: "Maker", KitModel: "Model", ModeSCodeHex: "000ABC",
+	}
+
+	return fullRow, want
 }
 
 func fixtureExec(t *testing.T, filename, query string) {
