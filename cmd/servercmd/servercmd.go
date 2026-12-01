@@ -11,11 +11,9 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/pierow2k/faadb/internal/faafile"
 	"github.com/pierow2k/faadb/internal/server"
 	"github.com/spf13/cobra"
@@ -32,9 +30,6 @@ const (
 	readTimeout             = 10 * time.Second
 	writeTimeout            = 10 * time.Second
 )
-
-// errInvalidProxy is returned when a CIDR block is invalid.
-var errInvalidProxy = errors.New("invalid CIDR")
 
 // config holds the application configuration populated from command-line flags.
 type config struct {
@@ -80,70 +75,10 @@ func init() {
 	ServerCmd.Flags().BoolVarP(&cfg.debugMode, "debug", "d", false, "Run server in debug mode.")
 	ServerCmd.Flags().StringVarP(&cfg.serverPort, "port", "p", defaultServerPort, "Server port.")
 	ServerCmd.Flags().DurationVarP(&cfg.readTimeout, "read-timeout", "r", readTimeout, "Read timeout.")
-	ServerCmd.Flags().StringVarP(&cfg.trustedProxies, "trust", "t", defaultTrustedProxies, "Trusted proxies.")
+	ServerCmd.Flags().StringVarP(
+		&cfg.trustedProxies, "trust", "t", defaultTrustedProxies, "Comma-separated trusted proxy IPs or CIDRs, or none.",
+	)
 	ServerCmd.Flags().DurationVarP(&cfg.writeTimeout, "write-timeout", "w", writeTimeout, "Write timeout.")
-}
-
-// isValidProxyAddr reports whether the provided string is a valid proxy
-// address. It accepts both CIDR notation (e.g., "192.168.1.0/24") and
-// plain IP addresses (e.g., "192.168.1.1").
-func isValidProxyAddr(proxy string) bool {
-	// Try parsing as CIDR notation first.
-	if _, _, err := net.ParseCIDR(proxy); err == nil {
-		return true
-	}
-	// Fall back to parsing as a plain IP address.
-	if net.ParseIP(proxy) != nil {
-		return true
-	}
-
-	return false
-}
-
-// setTrustedProxies configures the gin router's trusted proxies based on
-// the provided configuration string. It supports the following formats:
-//   - "none" or "": disables trusted proxy detection
-//   - "*": trusts all proxies (not recommended for production)
-//   - comma-separated list: trusts specific CIDRs or IP addresses
-func setTrustedProxies(router *gin.Engine, trustedProxies string) error {
-	trustedProxies = strings.TrimSpace(trustedProxies)
-
-	switch trustedProxies {
-	case "", "none":
-		if err := router.SetTrustedProxies([]string{}); err != nil {
-			return fmt.Errorf("failed to set trusted proxies to none: %w", err)
-		}
-
-		return nil
-	case "*":
-		if err := router.SetTrustedProxies(nil); err != nil {
-			return fmt.Errorf("failed to set trusted proxies to all: %w", err)
-		}
-
-		return nil
-	}
-
-	proxyList := strings.Split(trustedProxies, ",")
-	validated := make([]string, 0, len(proxyList))
-
-	for _, proxy := range proxyList {
-		proxy = strings.TrimSpace(proxy)
-		if proxy == "" {
-			continue
-		}
-
-		if !isValidProxyAddr(proxy) {
-			return fmt.Errorf("%w: %q", errInvalidProxy, proxy)
-		}
-
-		validated = append(validated, proxy)
-	}
-
-	if err := router.SetTrustedProxies(validated); err != nil {
-		return fmt.Errorf("failed to set trusted proxies: %w", err)
-	}
-
-	return nil
 }
 
 // runFunction executes the server command logic. It initializes the HTTP
@@ -153,8 +88,7 @@ func runFunction(_ *cobra.Command, _ []string) error {
 	// Initialize and configure the Gin engine with API endpoints.
 	router := server.New(cfg.debugMode, cfg.dbPath)
 
-	err := setTrustedProxies(router, cfg.trustedProxies)
-	if err != nil {
+	if err := server.SetTrustedProxies(router, cfg.trustedProxies); err != nil {
 		slog.Error("trusted proxy configuration failed", "error", err)
 
 		return fmt.Errorf("trusted proxy configuration failed: %w", err)
