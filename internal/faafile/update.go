@@ -18,6 +18,9 @@ import (
 )
 
 const (
+	maxArchiveSize  int64 = 256 << 20 // 256 MiB
+	downloadTimeout       = 10 * time.Minute
+
 	// maxMasterSize is the maximum expected file size of the uncompressed
 	// registrationDataFile.
 	maxMasterSize int64 = 300 << 20 // 300 MiB
@@ -57,6 +60,9 @@ var (
 	// ErrUnexpectedStatus is returned when an HTTP download request
 	// receives a response status code other than 200 OK.
 	ErrUnexpectedStatus = errors.New("unexpected HTTP status")
+
+	// ErrArchiveTooLarge is returned when the downloaded ZIP exceeds its size limit.
+	ErrArchiveTooLarge = errors.New("downloaded archive exceeds size limit")
 )
 
 // downloadToTempZip downloads a file from url to a temporary file and
@@ -66,7 +72,12 @@ var (
 // downloadToTempZip returns an error if the request cannot be created,
 // the download fails, the server returns a non-200 status, or the
 // file cannot be written to disk.
-func downloadToTempZip(ctx context.Context, client *http.Client, url string) (*os.File, int64, error) {
+func downloadToTempZip(
+	ctx context.Context, client *http.Client, url string, timeout time.Duration, maxBytes int64,
+) (*os.File, int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, 0, fmt.Errorf("create request: %w", err)
@@ -84,6 +95,10 @@ func downloadToTempZip(ctx context.Context, client *http.Client, url string) (*o
 		return nil, 0, fmt.Errorf("%w:%s", ErrUnexpectedStatus, resp.Status)
 	}
 
+	if resp.ContentLength > maxBytes {
+		return nil, 0, fmt.Errorf("%w of %d bytes (Content-Length: %d)", ErrArchiveTooLarge, maxBytes, resp.ContentLength)
+	}
+
 	// Write the archive to a temporary file instead of loading it into
 	// memory. This avoids excessive memory consumption for large archives.
 	zipFile, err := os.CreateTemp("", "ReleasableAircraft-*.zip")
@@ -91,11 +106,17 @@ func downloadToTempZip(ctx context.Context, client *http.Client, url string) (*o
 		return nil, 0, fmt.Errorf("create temporary zip: %w", err)
 	}
 
-	zipSize, err := io.Copy(zipFile, resp.Body)
+	zipSize, err := io.Copy(zipFile, io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		removeTempFile(zipFile)
 
 		return nil, 0, fmt.Errorf("save archive: %w", err)
+	}
+
+	if zipSize > maxBytes {
+		removeTempFile(zipFile)
+
+		return nil, 0, fmt.Errorf("%w of %d bytes", ErrArchiveTooLarge, maxBytes)
 	}
 
 	return zipFile, zipSize, nil
@@ -208,7 +229,7 @@ func openUpdateDatabase(ctx context.Context, path string) (*sql.DB, error) {
 func downloadSnapshot(ctx context.Context, client *http.Client, url string) (*os.File, int64, error) {
 	slog.InfoContext(ctx, "downloading FAA registration archive")
 
-	zipFile, zipSize, err := downloadToTempZip(ctx, client, url)
+	zipFile, zipSize, err := downloadToTempZip(ctx, client, url, downloadTimeout, maxArchiveSize)
 	if err != nil {
 		return nil, 0, err
 	}

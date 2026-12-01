@@ -276,6 +276,14 @@ func TestUpdateRejectsInvalidSnapshot(t *testing.T) {
 	trailingValue := append(slices.Clone(other), "unexpected")
 	blankID := fixtureRow("        ", "300AA")
 	duplicateID := fixtureRow(row[30], "300AA")
+	oversized := &http.Client{Transport: fixtureTransport(func(_ *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode:    http.StatusOK,
+			ContentLength: 257 << 20,
+			Body:          http.NoBody,
+		}, nil
+	})}
+
 	badHeaders := slices.Clone(fixtureHeader)
 	badHeaders[32] = "UNKNOWN MODEL"
 
@@ -285,6 +293,7 @@ func TestUpdateRejectsInvalidSnapshot(t *testing.T) {
 		want   string
 	}{
 		{"download failure", offline, "unexpected HTTP status"},
+		{"oversized download", oversized, "downloaded archive exceeds size limit"},
 		{"missing column", archiveClient(t, badHeaders, row, other), "missing CSV column"},
 		{"malformed row", archiveClient(t, fixtureHeader, row, other[:2]), "wrong number of fields"},
 		{"nonempty trailing field", archiveClient(t, fixtureHeader, row, trailingValue), "unnamed column"},
