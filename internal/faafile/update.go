@@ -6,7 +6,9 @@ package faafile
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -175,20 +177,18 @@ func Update(ctx context.Context, client *http.Client, url, destination string, l
 	}
 	defer func() { _ = database.Close() }()
 
-	source, records, err := downloadSnapshot(ctx, client, url)
+	source, err := downloadSnapshot(ctx, client, url)
 	if err != nil {
 		return UpdateResult{}, err
 	}
-	defer removeTempFile(source)
+	defer removeTempFile(source.file)
 
-	slog.InfoContext(ctx, "loading registrations into SQLite", "aircraft records", records)
-
-	prepared, err := refreshDatabase(ctx, database, source, records, logDir, started)
+	prepared, err := refreshDatabase(ctx, database, source, logDir, started)
 	if err != nil {
 		return UpdateResult{}, fmt.Errorf("refresh SQLite database %q: %w", path, err)
 	}
 
-	result := UpdateResult{Records: records, LogPath: prepared.finalPath}
+	result := UpdateResult{Records: source.records, LogPath: prepared.finalPath}
 	if prepared.finalPath != "" {
 		slog.InfoContext(ctx, "publishing transaction log", "path", prepared.finalPath)
 
@@ -226,35 +226,43 @@ func openUpdateDatabase(ctx context.Context, path string) (*sql.DB, error) {
 	return database, nil
 }
 
-func downloadSnapshot(ctx context.Context, client *http.Client, url string) (*os.File, int64, error) {
+type normalizedSnapshot struct {
+	file    *os.File
+	records int64
+	digest  string
+}
+
+func downloadSnapshot(ctx context.Context, client *http.Client, url string) (normalizedSnapshot, error) {
 	slog.InfoContext(ctx, "downloading FAA registration archive")
 
 	zipFile, zipSize, err := downloadToTempZip(ctx, client, url, downloadTimeout, maxArchiveSize)
 	if err != nil {
-		return nil, 0, err
+		return normalizedSnapshot{}, err
 	}
 	defer removeTempFile(zipFile)
 
 	masterEntry, err := findZipEntry(zipFile, zipSize, registrationDataFile)
 	if err != nil {
-		return nil, 0, err
+		return normalizedSnapshot{}, err
 	}
 
 	source, err := os.CreateTemp("", "faadb-MASTER-*.csv")
 	if err != nil {
-		return nil, 0, fmt.Errorf("create temporary CSV: %w", err)
+		return normalizedSnapshot{}, fmt.Errorf("create temporary CSV: %w", err)
 	}
 
 	slog.InfoContext(ctx, "extracting and normalizing FAA registrations")
 
-	records, err := extractNormalized(ctx, masterEntry, source)
+	hash := sha256.New()
+
+	records, err := extractNormalized(ctx, masterEntry, io.MultiWriter(source, hash))
 	if err != nil {
 		removeTempFile(source)
 
-		return nil, 0, err
+		return normalizedSnapshot{}, err
 	}
 
-	return source, records, nil
+	return normalizedSnapshot{file: source, records: records, digest: hex.EncodeToString(hash.Sum(nil))}, nil
 }
 
 func removeTempFile(file *os.File) {

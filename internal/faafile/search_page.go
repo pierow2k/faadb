@@ -25,7 +25,7 @@ var (
 	// ErrStaleSearchCursor reports a cursor issued for an earlier database snapshot.
 	ErrStaleSearchCursor = errors.New("database snapshot changed, restart without a cursor")
 	// ErrSearchSnapshotUnavailable reports a database created before snapshot tracking.
-	ErrSearchSnapshotUnavailable = errors.New("run faadb update to enable paginated search")
+	ErrSearchSnapshotUnavailable = errors.New("run faadb update with a fresh --db path to enable paginated search")
 )
 
 // SearchPage contains the records returned in import order and a cursor when more match.

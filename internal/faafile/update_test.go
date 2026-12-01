@@ -186,6 +186,41 @@ func TestUpdateTransactionLog(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Transaction logs use the process working directory.
+func TestIdenticalUpdateKeepsSnapshotAndWritesEmptyLog(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	path := filepath.Join(dir, faafile.DefaultDatabasePath)
+	first := fixtureRow("00000001", "733TA")
+	second := fixtureRow("00000002", "733TB")
+	updateFixture(t, path, false, first, second)
+
+	page := lookupPage(t, path, "733T", false, 1, "")
+	if page.NextCursor == "" {
+		t.Fatal("expected a second page")
+	}
+
+	// An installed snapshot recreates MASTER and would drop this index.
+	fixtureExec(t, path, `CREATE INDEX keep_on_unchanged ON MASTER (NAME)`)
+
+	result := updateFixture(t, path, true, first, second)
+	if result.LogPath == "" {
+		t.Fatal("identical update did not produce the requested log")
+	}
+
+	if changes := readFixtureLog(t, result.LogPath); len(changes) != 0 {
+		t.Fatalf("identical update logged %d changes", len(changes))
+	}
+
+	next := lookupPage(t, path, "733T", false, 1, page.NextCursor)
+	if len(next.Records) != 1 || next.Records[0].UniqueID != second[30] {
+		t.Errorf("previous cursor returned %+v, want the second registration", next)
+	}
+
+	fixtureExec(t, path, `DROP INDEX keep_on_unchanged`)
+}
+
 func checkInitialLog(t *testing.T, path, firstID string, started, finished time.Time) {
 	t.Helper()
 

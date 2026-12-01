@@ -3,9 +3,12 @@ package faafile //nolint:testpackage // Recovery tests exercise the commit and p
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/csv"
+	"encoding/hex"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -26,7 +29,7 @@ func TestLogPreparationFailureKeepsSnapshot(t *testing.T) {
 	started := time.Now()
 
 	replacement := snapshotFixture(t, replacementNumber)
-	if _, err := refreshDatabase(t.Context(), database, replacement, 1,
+	if _, err := refreshDatabase(t.Context(), database, replacement,
 		filepath.Join(filepath.Dir(path), "missing"), started); err == nil {
 		t.Fatal("refresh succeeded without a place to prepare the log")
 	}
@@ -36,11 +39,51 @@ func TestLogPreparationFailureKeepsSnapshot(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	if _, err := refreshDatabase(ctx, database, replacement, 1, "", started); !errors.Is(err, context.Canceled) {
+	if _, err := refreshDatabase(ctx, database, replacement, "", started); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected cancellation, got %v", err)
 	}
 
 	verifyRegistration(t, path, originalNumber)
+}
+
+func TestInstallFailureRollsBackSnapshotAndPreparedLog(t *testing.T) {
+	t.Parallel()
+
+	database, path := recoveryFixture(t)
+	ctx := t.Context()
+	// Reserve the name on another table so installation fails after replacing MASTER.
+	if _, err := database.ExecContext(ctx, `
+		DROP INDEX master_n_number_nocase;
+		CREATE TABLE blocker (id INTEGER);
+		CREATE INDEX master_n_number_nocase ON blocker (id);
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	initial := snapshotFixture(t, originalNumber)
+	replacement := snapshotFixture(t, replacementNumber)
+	logDir := t.TempDir()
+
+	_, err := refreshDatabase(ctx, database, replacement, logDir, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "index master_n_number_nocase already exists") {
+		t.Fatalf("refresh should fail while creating the search index, got %v", err)
+	}
+
+	verifyRegistration(t, path, originalNumber)
+
+	var digest, pending string
+	if err := database.QueryRowContext(ctx, `SELECT csv_sha256, pending_path FROM faadb_update_state`).
+		Scan(&digest, &pending); err != nil {
+		t.Fatal(err)
+	}
+
+	if digest != initial.digest || pending != "" {
+		t.Errorf("update metadata was changed on rollback: digest %q, pending log %q", digest, pending)
+	}
+
+	if entries, err := os.ReadDir(logDir); err != nil || len(entries) != 0 {
+		t.Errorf("log directory after rollback = (%v, %v), want empty", entries, err)
+	}
 }
 
 func TestRecoverCommittedLog(t *testing.T) {
@@ -50,7 +93,7 @@ func TestRecoverCommittedLog(t *testing.T) {
 	ctx := t.Context()
 	dir := filepath.Dir(path)
 
-	prepared, err := refreshDatabase(ctx, database, snapshotFixture(t, replacementNumber), 1, dir, time.Now())
+	prepared, err := refreshDatabase(ctx, database, snapshotFixture(t, replacementNumber), dir, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +138,7 @@ func TestLogPublicationPreservesSearchRevision(t *testing.T) {
 	ctx := t.Context()
 	source := snapshotFixture(t, replacementNumber)
 
-	prepared, err := refreshDatabase(ctx, database, source, 1, filepath.Dir(path), time.Now())
+	prepared, err := refreshDatabase(ctx, database, source, filepath.Dir(path), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +171,7 @@ func TestRecoveryPreservesConflictingPublishedLog(t *testing.T) {
 	ctx := t.Context()
 	source := snapshotFixture(t, replacementNumber)
 
-	prepared, err := refreshDatabase(ctx, database, source, 1, filepath.Dir(path), time.Now())
+	prepared, err := refreshDatabase(ctx, database, source, filepath.Dir(path), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +201,7 @@ func TestRecoveryRejectsTruncatedPreparedLog(t *testing.T) {
 	database, path := recoveryFixture(t)
 	ctx := t.Context()
 
-	prepared, err := refreshDatabase(ctx, database, snapshotFixture(t, replacementNumber), 1, filepath.Dir(path), time.Now())
+	prepared, err := refreshDatabase(ctx, database, snapshotFixture(t, replacementNumber), filepath.Dir(path), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +272,7 @@ func recoveryFixture(t *testing.T) (*sql.DB, string) {
 	t.Cleanup(func() { _ = database.Close() })
 
 	initial := snapshotFixture(t, originalNumber)
-	if _, err := refreshDatabase(t.Context(), database, initial, 1, "", time.Now()); err != nil {
+	if _, err := refreshDatabase(t.Context(), database, initial, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -245,7 +288,7 @@ func verifyRegistration(t *testing.T, path, number string) {
 	}
 }
 
-func snapshotFixture(t *testing.T, number string) *os.File {
+func snapshotFixture(t *testing.T, number string) normalizedSnapshot {
 	t.Helper()
 
 	file, err := os.CreateTemp(t.TempDir(), "snapshot-*.csv")
@@ -258,9 +301,10 @@ func snapshotFixture(t *testing.T, number string) *os.File {
 	row := make([]string, len(masterColumns))
 	row[0], row[30] = number, "00000001"
 
-	if err := csv.NewWriter(file).WriteAll([][]string{masterColumns[:], row}); err != nil {
+	hash := sha256.New()
+	if err := csv.NewWriter(io.MultiWriter(file, hash)).WriteAll([][]string{masterColumns[:], row}); err != nil {
 		t.Fatal(err)
 	}
 
-	return file
+	return normalizedSnapshot{file: file, records: 1, digest: hex.EncodeToString(hash.Sum(nil))}
 }

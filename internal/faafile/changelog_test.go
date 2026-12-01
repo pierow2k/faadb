@@ -18,6 +18,10 @@ func TestRegistrationDiffUsesUniqueIDIndex(t *testing.T) {
 
 	defer func() { _ = transaction.Rollback() }()
 
+	if _, err := transaction.ExecContext(t.Context(), "ATTACH DATABASE ':memory:' AS staging"); err != nil {
+		t.Fatal(err)
+	}
+
 	if _, err := transaction.ExecContext(t.Context(), createMasterSQL(incomingTable)); err != nil {
 		t.Fatal(err)
 	}

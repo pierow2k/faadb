@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"time"
 
 	"modernc.org/sqlite"
@@ -19,10 +21,11 @@ const createUpdateState = `
 CREATE TABLE IF NOT EXISTS main.faadb_update_state (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     csv_bytes INTEGER NOT NULL,
+    csv_sha256 TEXT NOT NULL,
     pending_path TEXT NOT NULL,
     final_path TEXT NOT NULL,
     log_sha256 TEXT NOT NULL,
-    snapshot_revision TEXT NOT NULL DEFAULT ''
+    snapshot_revision TEXT NOT NULL
 )`
 
 var (
@@ -31,12 +34,18 @@ var (
 )
 
 type updateState struct {
-	csvBytes int64
-	log      pendingLog
+	csvBytes  int64
+	csvDigest string
+	revision  string
+	log       pendingLog
+}
+
+type transactionStarter interface {
+	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
 }
 
 // beginUpdate waits for another updater to release SQLite's writer lock.
-func beginUpdate(ctx context.Context, database *sql.DB) (*sql.Tx, error) {
+func beginUpdate(ctx context.Context, database transactionStarter) (*sql.Tx, error) {
 	const (
 		primaryErrorMask = 0xff
 		retryDelay       = 50 * time.Millisecond
@@ -83,8 +92,11 @@ func readUpdateState(ctx context.Context, transaction *sql.Tx) (updateState, err
 	}
 
 	err = transaction.QueryRowContext(ctx, `
-	    SELECT csv_bytes, pending_path, final_path, log_sha256 FROM main.faadb_update_state WHERE id = 1
-	`).Scan(&state.csvBytes, &state.log.tempPath, &state.log.finalPath, &state.log.digest)
+	    SELECT csv_bytes, csv_sha256, snapshot_revision, pending_path, final_path, log_sha256
+	    FROM main.faadb_update_state WHERE id = 1
+	`).Scan(
+		&state.csvBytes, &state.csvDigest, &state.revision, &state.log.tempPath, &state.log.finalPath, &state.log.digest,
+	)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return updateState{}, fmt.Errorf("read update state: %w", err)
 	}
@@ -94,11 +106,14 @@ func readUpdateState(ctx context.Context, transaction *sql.Tx) (updateState, err
 
 func writeUpdateState(ctx context.Context, transaction *sql.Tx, state updateState) error {
 	_, err := transaction.ExecContext(ctx, `
-	    INSERT INTO main.faadb_update_state (id, csv_bytes, pending_path, final_path, log_sha256)
-	    VALUES (1, ?, ?, ?, ?)
+	    INSERT INTO main.faadb_update_state (
+	        id, csv_bytes, csv_sha256, snapshot_revision, pending_path, final_path, log_sha256
+	    )
+	    VALUES (1, ?, ?, ?, ?, ?, ?)
 	    ON CONFLICT (id) DO UPDATE SET csv_bytes = excluded.csv_bytes,
+	        csv_sha256 = excluded.csv_sha256, snapshot_revision = excluded.snapshot_revision,
 	        pending_path = excluded.pending_path, final_path = excluded.final_path, log_sha256 = excluded.log_sha256
-	`, state.csvBytes, state.log.tempPath, state.log.finalPath, state.log.digest)
+	`, state.csvBytes, state.csvDigest, state.revision, state.log.tempPath, state.log.finalPath, state.log.digest)
 	if err != nil {
 		return fmt.Errorf("save update state: %w", err)
 	}
@@ -148,95 +163,182 @@ func validateExistingMaster(ctx context.Context, transaction *sql.Tx) (bool, err
 }
 
 func refreshDatabase(
-	ctx context.Context, database *sql.DB, source *os.File, records int64, logDir string, started time.Time,
+	ctx context.Context, database *sql.DB, source normalizedSnapshot, logDir string, started time.Time,
 ) (pendingLog, error) {
-	if records == 0 {
+	if source.records == 0 {
 		return pendingLog{}, errEmptyCSV
 	}
 
-	info, err := source.Stat()
+	info, err := source.file.Stat()
 	if err != nil {
 		return pendingLog{}, fmt.Errorf("measure normalized CSV: %w", err)
 	}
 
-	transaction, err := beginUpdate(ctx, database)
+	proposed := updateState{csvBytes: info.Size(), csvDigest: source.digest}
+
+	prepared, complete, err := applySnapshot(ctx, database, proposed, false, logDir, started)
+	if err != nil || complete {
+		return prepared, err
+	}
+
+	slog.InfoContext(ctx, "loading registrations into SQLite", "aircraft records", source.records)
+
+	stageDir, err := os.MkdirTemp("", "faadb-staging-")
 	if err != nil {
-		return pendingLog{}, fmt.Errorf("begin registration refresh: %w", err)
+		return pendingLog{}, fmt.Errorf("create staging directory: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(stageDir) }()
+
+	staging := filepath.Join(stageDir, "registrations.sqlite")
+	if err := buildStagingDatabase(ctx, staging, source.file); err != nil {
+		return pendingLog{}, err
+	}
+
+	// ATTACH is connection-local. Pin the connection through the install and detach.
+	connection, err := database.Conn(ctx)
+	if err != nil {
+		return pendingLog{}, fmt.Errorf("open SQLite writer connection: %w", err)
+	}
+	defer func() { _ = connection.Close() }()
+
+	if _, err := connection.ExecContext(ctx, "ATTACH DATABASE ? AS staging", sqliteDSN(staging, "ro", "")); err != nil {
+		return pendingLog{}, fmt.Errorf("attach staging database: %w", err)
+	}
+	defer detachStagingDatabase(ctx, connection)
+
+	prepared, _, err = applySnapshot(ctx, connection, proposed, true, logDir, started)
+
+	return prepared, err
+}
+
+func detachStagingDatabase(ctx context.Context, connection *sql.Conn) {
+	if _, err := connection.ExecContext(context.WithoutCancel(ctx), "DETACH DATABASE staging"); err != nil {
+		// Discard the pooled connection if its private attachment could not be removed.
+		_ = connection.Raw(func(any) error { return driver.ErrBadConn })
+	}
+}
+
+func buildStagingDatabase(ctx context.Context, path string, source io.ReadSeeker) error {
+	if _, err := source.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("rewind normalized CSV: %w", err)
+	}
+
+	database, err := sql.Open("sqlite", sqliteDSN(path, "rwc", ""))
+	if err != nil {
+		return fmt.Errorf("open staging database: %w", err)
+	}
+	defer func() { _ = database.Close() }()
+
+	transaction, err := database.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin staging import: %w", err)
 	}
 	defer func() { _ = transaction.Rollback() }()
 
-	exists, err := stageIncoming(ctx, transaction, source, info.Size())
-	if err != nil {
-		return pendingLog{}, err
-	}
-
-	var prepared pendingLog
-
-	committed := false
-
-	if logDir != "" {
-		slog.InfoContext(ctx, "preparing transaction log")
-
-		prepared, err = prepareChangeLog(ctx, transaction, exists, logDir, started)
-		if err != nil {
-			return pendingLog{}, fmt.Errorf("prepare transaction log: %w", err)
-		}
-
-		defer func() {
-			if !committed {
-				_ = os.Remove(prepared.tempPath)
-			}
-		}()
-	}
-
-	slog.InfoContext(ctx, "installing SQLite snapshot")
-
-	if err := installIncoming(ctx, transaction, updateState{csvBytes: info.Size(), log: prepared}); err != nil {
-		return pendingLog{}, err
-	}
-
-	if err := transaction.Commit(); err != nil {
-		return pendingLog{}, fmt.Errorf("commit registration refresh: %w", err)
-	}
-
-	committed = true
-
-	return prepared, nil
-}
-
-func stageIncoming(ctx context.Context, transaction *sql.Tx, source *os.File, csvBytes int64) (bool, error) {
-	state, err := readUpdateState(ctx, transaction)
-	if err != nil {
-		return false, err
-	}
-
-	// An updater may have committed while this run was downloading.
-	if err := publishStoredLog(ctx, transaction, state, pendingLog{}); err != nil {
-		return false, fmt.Errorf("recover previous transaction log: %w", err)
-	}
-
-	if err := validateSizeChange(state.csvBytes, csvBytes, maxPercentSizeDifference); err != nil {
-		return false, err
-	}
-
-	exists, err := validateExistingMaster(ctx, transaction)
-	if err != nil {
-		return false, err
-	}
-
-	if _, err := transaction.ExecContext(ctx, createMasterSQL(incomingTable)); err != nil {
-		return false, fmt.Errorf("create staging table: %w", err)
-	}
-
-	if _, err := source.Seek(0, io.SeekStart); err != nil {
-		return false, fmt.Errorf("rewind normalized CSV: %w", err)
+	if _, err := transaction.ExecContext(ctx, createMasterSQL(masterTable)); err != nil {
+		return fmt.Errorf("create staging table: %w", err)
 	}
 
 	if err := importCSV(ctx, transaction, source); err != nil {
-		return false, err
+		return err
 	}
 
-	return exists, nil
+	if err := transaction.Commit(); err != nil {
+		return fmt.Errorf("commit staging import: %w", err)
+	}
+
+	return nil
+}
+
+func applySnapshot(
+	ctx context.Context, database transactionStarter, proposed updateState, staged bool, logDir string, started time.Time,
+) (pendingLog, bool, error) {
+	transaction, err := beginUpdate(ctx, database)
+	if err != nil {
+		return pendingLog{}, false, fmt.Errorf("begin registration refresh: %w", err)
+	}
+	defer func() { _ = transaction.Rollback() }()
+
+	// Another updater may have installed a snapshot while we downloaded or staged.
+	previous, exists, err := refreshBase(ctx, transaction, proposed.csvBytes)
+	if err != nil {
+		return pendingLog{}, false, err
+	}
+
+	unchanged := exists && previous.csvDigest == proposed.csvDigest
+	if !staged && !unchanged {
+		// Commit any recovered log state before releasing the lock for staging.
+		return pendingLog{}, false, commitRefresh(transaction)
+	}
+
+	if unchanged {
+		slog.InfoContext(ctx, "registration snapshot unchanged")
+	}
+
+	prepared, err := prepareChangeLog(ctx, transaction, exists, !unchanged, logDir, started)
+	if err != nil {
+		return pendingLog{}, false, fmt.Errorf("prepare transaction log: %w", err)
+	}
+
+	if err := commitSnapshot(ctx, transaction, previous, proposed, prepared, unchanged); err != nil {
+		if prepared.tempPath != "" {
+			_ = os.Remove(prepared.tempPath)
+		}
+
+		return pendingLog{}, false, err
+	}
+
+	return prepared, true, nil
+}
+
+func refreshBase(ctx context.Context, transaction *sql.Tx, csvBytes int64) (updateState, bool, error) {
+	state, err := readUpdateState(ctx, transaction)
+	if err != nil {
+		return updateState{}, false, err
+	}
+
+	if err := publishStoredLog(ctx, transaction, state, pendingLog{}); err != nil {
+		return updateState{}, false, fmt.Errorf("recover previous transaction log: %w", err)
+	}
+
+	if err := validateSizeChange(state.csvBytes, csvBytes, maxPercentSizeDifference); err != nil {
+		return updateState{}, false, err
+	}
+
+	exists, err := validateExistingMaster(ctx, transaction)
+
+	return state, exists, err
+}
+
+func commitSnapshot(
+	ctx context.Context, transaction *sql.Tx, previous, proposed updateState, prepared pendingLog, unchanged bool,
+) error {
+	switch {
+	case !unchanged:
+		slog.InfoContext(ctx, "installing SQLite snapshot")
+
+		proposed.log = prepared
+		proposed.revision = rand.Text()
+
+		if err := installIncoming(ctx, transaction, proposed); err != nil {
+			return err
+		}
+	case prepared.finalPath != "":
+		previous.log = prepared
+		if err := writeUpdateState(ctx, transaction, previous); err != nil {
+			return err
+		}
+	}
+
+	return commitRefresh(transaction)
+}
+
+func commitRefresh(transaction *sql.Tx) error {
+	if err := transaction.Commit(); err != nil {
+		return fmt.Errorf("commit registration refresh: %w", err)
+	}
+
+	return nil
 }
 
 func installIncoming(ctx context.Context, transaction *sql.Tx, state updateState) error {
@@ -246,7 +348,6 @@ func installIncoming(ctx context.Context, transaction *sql.Tx, state updateState
 		"INSERT INTO " + masterTable + " (" + quotedMasterColumns + ") SELECT " + quotedMasterColumns +
 			" FROM " + incomingTable + ` ORDER BY "ID"`,
 		`CREATE INDEX main.master_n_number_nocase ON MASTER ("N-NUMBER" COLLATE NOCASE)`,
-		"DROP TABLE " + incomingTable,
 		createUpdateState,
 	} {
 		if _, err := transaction.ExecContext(ctx, query); err != nil {
@@ -254,11 +355,7 @@ func installIncoming(ctx context.Context, transaction *sql.Tx, state updateState
 		}
 	}
 
-	if err := writeUpdateState(ctx, transaction, state); err != nil {
-		return err
-	}
-
-	return writeSnapshotRevision(ctx, transaction)
+	return writeUpdateState(ctx, transaction, state)
 }
 
 func hasSnapshotRevision(ctx context.Context, transaction *sql.Tx) (bool, error) {
@@ -272,25 +369,4 @@ func hasSnapshotRevision(ctx context.Context, transaction *sql.Tx) (bool, error)
 	}
 
 	return exists, nil
-}
-
-func writeSnapshotRevision(ctx context.Context, transaction *sql.Tx) error {
-	present, err := hasSnapshotRevision(ctx, transaction)
-	if err != nil {
-		return err
-	}
-
-	if !present {
-		const addRevision = `ALTER TABLE main.faadb_update_state ADD COLUMN snapshot_revision TEXT NOT NULL DEFAULT ''`
-		if _, err := transaction.ExecContext(ctx, addRevision); err != nil {
-			return fmt.Errorf("upgrade database snapshot schema: %w", err)
-		}
-	}
-
-	const updateRevision = `UPDATE main.faadb_update_state SET snapshot_revision = ? WHERE id = 1`
-	if _, err := transaction.ExecContext(ctx, updateRevision, rand.Text()); err != nil {
-		return fmt.Errorf("record database snapshot revision: %w", err)
-	}
-
-	return nil
 }

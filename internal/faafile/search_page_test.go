@@ -12,23 +12,12 @@ import (
 	"github.com/pierow2k/faadb/internal/faafile"
 )
 
-func TestRefreshIndexesLegacyDatabase(t *testing.T) {
+func TestRefreshIndexesExactSearch(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), faafile.DefaultDatabasePath)
 	first := fixtureRow("00000001", "733TB")
 	second := fixtureRow("00000002", "733Tb")
-	updateFixture(t, path, false, first, second)
-	fixtureExec(t, path, `
-		DROP INDEX master_n_number_nocase;
-		ALTER TABLE faadb_update_state DROP COLUMN snapshot_revision;
-	`)
-
-	_, err := faafile.FindByNNumberPage(t.Context(), path, "733tb", true, 1, "")
-	if !errors.Is(err, faafile.ErrSearchSnapshotUnavailable) {
-		t.Fatalf("find page on legacy database: got %v, want snapshot unavailable", err)
-	}
-
 	updateFixture(t, path, false, first, second)
 	assertExactSearchIndex(t, path)
 

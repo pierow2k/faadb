@@ -45,8 +45,14 @@ type registrationChange struct {
 }
 
 func prepareChangeLog(
-	ctx context.Context, transaction *sql.Tx, hasPrevious bool, dir string, started time.Time,
+	ctx context.Context, transaction *sql.Tx, hasPrevious, changed bool, dir string, started time.Time,
 ) (pendingLog, error) {
+	if dir == "" {
+		return pendingLog{}, nil
+	}
+
+	slog.InfoContext(ctx, "preparing transaction log")
+
 	file, log, err := reserveLog(ctx, dir, started)
 	if err != nil {
 		return pendingLog{}, err
@@ -61,10 +67,12 @@ func prepareChangeLog(
 
 	hash := sha256.New()
 	output := bufio.NewWriterSize(io.MultiWriter(file, hash), bufferSize)
-	encoder := json.NewEncoder(output)
 
-	if err := writeChanges(ctx, transaction, hasPrevious, encoder); err != nil {
-		return pendingLog{}, err
+	if changed {
+		encoder := json.NewEncoder(output)
+		if err := writeChanges(ctx, transaction, hasPrevious, encoder); err != nil {
+			return pendingLog{}, err
+		}
 	}
 
 	if err := output.Flush(); err != nil {

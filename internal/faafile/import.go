@@ -12,7 +12,7 @@ import (
 
 const (
 	masterTable   = "main.MASTER"
-	incomingTable = "temp.faadb_incoming"
+	incomingTable = "staging.MASTER"
 	uniqueID      = "UNIQUE ID"
 )
 
@@ -96,7 +96,7 @@ func importCSV(ctx context.Context, transaction *sql.Tx, source io.Reader) error
 
 	placeholders := strings.Repeat("?, ", len(order)-1) + "?"
 	//nolint:gosec // Table and column names are fixed above, and records are bound as parameters.
-	query := "INSERT INTO " + incomingTable + " (" + quotedMasterColumns + ") VALUES (" + placeholders + ")"
+	query := "INSERT INTO " + masterTable + " (" + quotedMasterColumns + ") VALUES (" + placeholders + ")"
 
 	statement, err := transaction.PrepareContext(ctx, query)
 	if err != nil {

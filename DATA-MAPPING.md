@@ -1,9 +1,11 @@
 # FAA CSV-to-SQLite mapping
 
 `faadb update` downloads the FAA registration archive and extracts `MASTER.txt`,
-a comma-delimited file. It normalizes the CSV, loads it into a staging table, and
-replaces the SQLite `MASTER` table in one transaction. The default database is
-`./faa_reg.sqlite`. A failed import leaves the previous `MASTER` data in place.
+a comma-delimited file. It normalizes the CSV and checks its SHA-256 against
+the last committed snapshot. For changed data, it loads the CSV into a private
+SQLite database, then replaces the live `MASTER` table and snapshot metadata in
+one transaction. The default database is `./faa_reg.sqlite`. A failed import
+leaves the previous `MASTER` data in place.
 
 ## Field mapping
 
