@@ -20,7 +20,7 @@ import (
 const (
 	logTimestamp   = "2006-01-02_15-04-05.000000000-0700"
 	logPermissions = 0o600
-	uniqueIDOrder  = ` AS m ORDER BY CAST(m."UNIQUE ID" AS TEXT) COLLATE BINARY`
+	uniqueIDOrder  = ` AS m ORDER BY m."` + uniqueID + `" COLLATE BINARY`
 )
 
 var (
