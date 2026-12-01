@@ -1,0 +1,49 @@
+package loadcmd
+
+// Schema contains the SQL definition for the MASTER table.
+const masterTableSchema = `
+CREATE TABLE "MASTER" (
+    "ID" INTEGER PRIMARY KEY AUTOINCREMENT,
+
+    "N-NUMBER" TEXT,
+    "SERIAL NUMBER" TEXT,
+    "MFR MDL CODE" TEXT,
+    "ENG MFR MDL" TEXT,
+    "YEAR MFR" TEXT,
+    "TYPE REGISTRANT" TEXT,
+
+    "NAME" TEXT,
+    "STREET" TEXT,
+    "STREET2" TEXT,
+    "CITY" TEXT,
+    "STATE" TEXT,
+    "ZIP CODE" TEXT,
+    "REGION" TEXT,
+    "COUNTY" TEXT,
+    "COUNTRY" TEXT,
+
+    "LAST ACTION DATE" TEXT,
+    "CERT ISSUE DATE" TEXT,
+    "CERTIFICATION" TEXT,
+    "TYPE AIRCRAFT" TEXT,
+    "TYPE ENGINE" TEXT,
+    "STATUS CODE" TEXT,
+
+    "MODE S CODE" TEXT,
+    "FRACT OWNER" TEXT,
+    "AIR WORTH DATE" TEXT,
+
+    "OTHER NAMES(1)" TEXT,
+    "OTHER NAMES(2)" TEXT,
+    "OTHER NAMES(3)" TEXT,
+    "OTHER NAMES(4)" TEXT,
+    "OTHER NAMES(5)" TEXT,
+
+    "EXPIRATION DATE" TEXT,
+    "UNIQUE ID" TEXT,
+
+    "KIT MFR" TEXT,
+    "KIT MODEL" TEXT,
+    "MODE S CODE HEX" TEXT
+);
+`

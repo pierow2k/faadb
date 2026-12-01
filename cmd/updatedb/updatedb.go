@@ -1,4 +1,4 @@
-// Package updatedb implements the update sub-command for the nlookup application.
+// Package updatedb implements the update sub-command for the faadb application.
 package updatedb
 
 import (
@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/pierow2k/nlookup/internal/faadb"
+	"github.com/pierow2k/faadb/internal/faafile"
 	"github.com/spf13/cobra"
 )
 
@@ -21,13 +21,13 @@ const (
 	registrationDataFile = "MASTER.txt"
 )
 
-// UpdateCmd is the update sub-command for the nlookup application.
+// UpdateCmd is the update sub-command for the faadb application.
 var UpdateCmd = &cobra.Command{
 	Use:   "update",
 	Short: "Update the local FAA registration database",
 	Long: `The update command retrieves the most recent copy of the FAA
-registration database and installs it for use by the nlookup application.`,
-	Example: `  nlookup update`,
+registration database and installs it for use by the faadb application.`,
+	Example: `  faadb update`,
 	RunE:    runFunction,
 }
 
@@ -41,7 +41,7 @@ func getDatabasePath() (string, error) {
 		return "", fmt.Errorf("unable to determine os.UserConfigDir: %w", err)
 	}
 
-	return filepath.Join(dbPath, "nlookup", registrationDataFile), nil
+	return filepath.Join(dbPath, "faadb", registrationDataFile), nil
 }
 
 // updateDatabase calls DownloadMaster to download and updated the local
@@ -56,7 +56,7 @@ func updateDatabase(dbPath string) error {
 
 	slog.Info("settings", "dbPath", dbPath)
 
-	aircraftRecords, err := faadb.Update(
+	aircraftRecords, err := faafile.Update(
 		ctx,
 		dataFileURL,
 		dbPath,

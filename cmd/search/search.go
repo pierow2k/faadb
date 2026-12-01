@@ -1,4 +1,4 @@
-// Package search implements the search sub-command for the nlookup application.
+// Package search implements the search sub-command for the faadb application.
 package search
 
 import (
@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/pierow2k/nlookup/internal/faadb"
-	"github.com/pierow2k/nlookup/internal/results"
+	"github.com/pierow2k/faadb/internal/faafile"
+	"github.com/pierow2k/faadb/internal/results"
 	"github.com/spf13/cobra"
 )
 
@@ -31,14 +31,14 @@ type Config struct {
 // cfg is the global configuration instance for the application.
 var cfg Config
 
-// SearchCmd is the search sub-command for the nlookup application.
+// SearchCmd is the search sub-command for the faadb application.
 var SearchCmd = &cobra.Command{
 	Use:   "search",
 	Short: "Lookup aircraft registration by N-Number",
 	Long: `The search command retrieves aircraft registration information for a
 given N-Number.`,
-	Example: `  nlookup search 733T  # All records containing 733T
-  nlookup search --exact N1776X # Exact match`,
+	Example: `  faadb search 733T  # All records containing 733T
+  faadb search --exact N1776X # Exact match`,
 	RunE: runFunction,
 }
 
@@ -63,11 +63,11 @@ func getDatabasePath() (string, error) {
 		return "", fmt.Errorf("unable to determine os.UserConfigDir: %w", err)
 	}
 
-	return filepath.Join(dbPath, "nlookup", registrationDataFile), nil
+	return filepath.Join(dbPath, "faadb", registrationDataFile), nil
 }
 
 // writeFormattedResults writes results in the selected output format.
-func writeFormattedResults(writer io.Writer, records []faadb.Record) error {
+func writeFormattedResults(writer io.Writer, records []faafile.Record) error {
 	write := func(err error, format string) error {
 		if err != nil {
 			return fmt.Errorf("%s write failed: %w", format, err)
@@ -103,7 +103,7 @@ func runFunction(cmd *cobra.Command, arg []string) error {
 
 	nNumber := arg[0]
 
-	records, err := faadb.FindByNNumber(dbPath, nNumber, cfg.ExactSearch)
+	records, err := faafile.FindByNNumber(dbPath, nNumber, cfg.ExactSearch)
 	if err != nil {
 		slog.Error("database search failed", "error", err)
 

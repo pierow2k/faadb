@@ -245,7 +245,7 @@ var SwaggerInfo = &swag.Spec{
 	Host:             "localhost:8080",
 	BasePath:         "/",
 	Schemes:          []string{},
-	Title:            "nlookup API",
+	Title:            "faadb API",
 	Description:      "API for searching FAA aircraft registration data by N-number",
 	InfoInstanceName: "swagger",
 	SwaggerTemplate:  docTemplate,

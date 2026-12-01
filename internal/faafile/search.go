@@ -1,8 +1,8 @@
-// Package faadb provides utilities for working with FAA aircraft database
+// Package faafile provides utilities for working with FAA aircraft database
 // files. It supports downloading, extracting, and normalizing CSV data
 // from FAA ZIP archives, with a focus on the Aircraft Registration Master
 // File.
-package faadb
+package faafile
 
 import (
 	"encoding/csv"

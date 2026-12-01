@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/pierow2k/nlookup/internal/faadb"
+	"github.com/pierow2k/faadb/internal/faafile"
 )
 
-// JSONRecord is a JSON-serializable representation of faadb.Record. It
+// JSONRecord is a JSON-serializable representation of faafile.Record. It
 // provides explicit JSON tags with camelCase field names and converts the
 // fixed-size OtherNames array to a slice for cleaner output.
 type JSONRecord struct {
@@ -75,10 +75,10 @@ type JSONRecord struct {
 	ModeSCodeHex string `json:"modeSCodeHex"`
 }
 
-// ToJSONRecord converts an faadb.Record into a jsonRecord suitable for
+// ToJSONRecord converts an faafile.Record into a jsonRecord suitable for
 // JSON encoding. Empty strings in the OtherNames array are filtered out,
 // and the fixed-size array is converted to a slice.
-func ToJSONRecord(record faadb.Record) JSONRecord {
+func ToJSONRecord(record faafile.Record) JSONRecord {
 	other := make([]string, 0, len(record.OtherNames))
 	for _, name := range record.OtherNames {
 		if name != "" {
@@ -120,9 +120,9 @@ func ToJSONRecord(record faadb.Record) JSONRecord {
 	}
 }
 
-// ToJSONRecords converts a slice of faadb.Record to a slice of JSONRecord.
+// ToJSONRecords converts a slice of faafile.Record to a slice of JSONRecord.
 // This prepares the data for serialization by the consumer (e.g., Gin).
-func ToJSONRecords(records []faadb.Record) []JSONRecord {
+func ToJSONRecords(records []faafile.Record) []JSONRecord {
 	jsonRecords := make([]JSONRecord, len(records))
 	for i, r := range records {
 		jsonRecords[i] = ToJSONRecord(r)
@@ -139,7 +139,7 @@ func ToJSONRecords(records []faadb.Record) []JSONRecord {
 // indentation. Otherwise, compact JSON is produced.
 //
 // Returns an error if JSON marshaling fails.
-func ToJSON(records []faadb.Record, indent bool) (string, error) {
+func ToJSON(records []faafile.Record, indent bool) (string, error) {
 	jsonRecords := ToJSONRecords(records)
 
 	var (
@@ -168,7 +168,7 @@ func ToJSON(records []faadb.Record, indent bool) (string, error) {
 //
 // Returns an error if JSON marshaling fails or if writing to the writer
 // fails.
-func WriteJSON(writer io.Writer, records []faadb.Record) error {
+func WriteJSON(writer io.Writer, records []faafile.Record) error {
 	data, err := ToJSON(records, false)
 	if err != nil {
 		return err

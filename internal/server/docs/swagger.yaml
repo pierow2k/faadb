@@ -109,7 +109,7 @@ info:
   license:
     name: MIT
     url: https://opensource.org/licenses/MIT
-  title: nlookup API
+  title: faadb API
   version: "1.0"
 paths:
   /ping:

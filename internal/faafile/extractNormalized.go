@@ -1,4 +1,4 @@
-package faadb
+package faafile
 
 import (
 	"archive/zip"

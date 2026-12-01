@@ -1,4 +1,4 @@
-// Package results displays results of an nlookup query in a variety of
+// Package results displays results of an faadb query in a variety of
 // output formats.
 package results
 
@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/jedib0t/go-pretty/v6/table"
-	"github.com/pierow2k/nlookup/internal/faadb"
+	"github.com/pierow2k/faadb/internal/faafile"
 )
 
 // Minimum and Maximum table column widths.
@@ -28,7 +28,7 @@ func formatNNumber(nNumber string) string {
 // buildRecordTable configures a table.Writer with the data from a single FAA record.
 // This function handles the structure and population of the table, separating data
 // organization from rendering.
-func buildRecordTable(tableData table.Writer, recordNumber int, record faadb.Record) {
+func buildRecordTable(tableData table.Writer, recordNumber int, record faafile.Record) {
 	tableData.SetTitle("Record %d", recordNumber)
 	tableData.AppendHeader(table.Row{"Field", "Value"})
 
@@ -51,7 +51,7 @@ func buildRecordTable(tableData table.Writer, recordNumber int, record faadb.Rec
 	})
 }
 
-func appendAircraftDetails(tableData table.Writer, record faadb.Record) {
+func appendAircraftDetails(tableData table.Writer, record faafile.Record) {
 	tableData.AppendRows([]table.Row{
 		{"N-Number", formatNNumber(record.NNumber)},
 		{"Serial Number", record.SerialNumber},
@@ -62,7 +62,7 @@ func appendAircraftDetails(tableData table.Writer, record faadb.Record) {
 	tableData.AppendSeparator()
 }
 
-func appendRegistrantInfo(tableData table.Writer, record faadb.Record) {
+func appendRegistrantInfo(tableData table.Writer, record faafile.Record) {
 	tableData.AppendRows([]table.Row{
 		{"Registrant Type", record.TypeRegistrant},
 		{"Name", record.Name},
@@ -78,7 +78,7 @@ func appendRegistrantInfo(tableData table.Writer, record faadb.Record) {
 	tableData.AppendSeparator()
 }
 
-func appendCertificationStatus(tableData table.Writer, record faadb.Record) {
+func appendCertificationStatus(tableData table.Writer, record faafile.Record) {
 	tableData.AppendRows([]table.Row{
 		{"Last Action Date", record.LastActionDate},
 		{"Certificate Issue Date", record.CertIssueDate},
@@ -93,7 +93,7 @@ func appendCertificationStatus(tableData table.Writer, record faadb.Record) {
 	tableData.AppendSeparator()
 }
 
-func appendTechnicalDetails(tableData table.Writer, record faadb.Record) {
+func appendTechnicalDetails(tableData table.Writer, record faafile.Record) {
 	tableData.AppendRows([]table.Row{
 		{"Mode S Code", record.ModeSCode},
 		{"Mode S Code (Hex)", record.ModeSCodeHex},

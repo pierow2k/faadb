@@ -2,7 +2,7 @@
     "swagger": "2.0",
     "info": {
         "description": "API for searching FAA aircraft registration data by N-number",
-        "title": "nlookup API",
+        "title": "faadb API",
         "contact": {},
         "license": {
             "name": "MIT",

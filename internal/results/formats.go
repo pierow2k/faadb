@@ -5,7 +5,7 @@ import (
 	"io"
 
 	"github.com/jedib0t/go-pretty/v6/table"
-	"github.com/pierow2k/nlookup/internal/faadb"
+	"github.com/pierow2k/faadb/internal/faafile"
 )
 
 // writeWithFormat is a generic helper that iterates over records, builds a table
@@ -13,7 +13,7 @@ import (
 // writing the final output to the io.Writer.
 func writeWithFormat(
 	writer io.Writer,
-	records []faadb.Record,
+	records []faafile.Record,
 	render func(table.Writer) string,
 ) error {
 	for index, record := range records {
@@ -33,7 +33,7 @@ func writeWithFormat(
 
 // WriteColorTable formats and writes the records as a colorized,
 // human-readable text table. This is the default output format.
-func WriteColorTable(writer io.Writer, records []faadb.Record) error {
+func WriteColorTable(writer io.Writer, records []faafile.Record) error {
 	return writeWithFormat(writer, records, func(Table table.Writer) string {
 		Table.SetStyle(table.StyleColoredBright)
 
@@ -43,7 +43,7 @@ func WriteColorTable(writer io.Writer, records []faadb.Record) error {
 
 // WriteTextTable formats and writes the records as a plain, non-colorized
 // text table. Suitable for environments that do not support ANSI color codes.
-func WriteTextTable(writer io.Writer, records []faadb.Record) error {
+func WriteTextTable(writer io.Writer, records []faafile.Record) error {
 	return writeWithFormat(writer, records, func(Table table.Writer) string {
 		Table.SetStyle(table.StyleDefault)
 
@@ -54,32 +54,32 @@ func WriteTextTable(writer io.Writer, records []faadb.Record) error {
 // WriteCSV formats and writes the records as CSV (Comma-Separated Values).
 // Note: For structured data like this, CSV output will contain one row per field
 // per record, repeating the header for each record block.
-func WriteCSV(writer io.Writer, records []faadb.Record) error {
+func WriteCSV(writer io.Writer, records []faafile.Record) error {
 	return writeWithFormat(writer, records, func(Table table.Writer) string {
 		return Table.RenderCSV()
 	})
 }
 
 // WriteTSV formats and writes the records as TSV (Tab-Separated Values).
-func WriteTSV(writer io.Writer, records []faadb.Record) error {
+func WriteTSV(writer io.Writer, records []faafile.Record) error {
 	return writeWithFormat(writer, records, func(t table.Writer) string {
 		return t.RenderTSV()
 	})
 }
 
 // WriteMarkdown formats and writes the records as a GitHub-flavored Markdown table.
-func WriteMarkdown(writer io.Writer, records []faadb.Record) error {
+func WriteMarkdown(writer io.Writer, records []faafile.Record) error {
 	return writeWithFormat(writer, records, func(Table table.Writer) string {
 		return Table.RenderMarkdown()
 	})
 }
 
 // WriteHTML formats and writes the records as an HTML table.
-// It applies the CSS class "faadb-table" for styling.
-func WriteHTML(writer io.Writer, records []faadb.Record) error {
+// It applies the CSS class "faafile-table" for styling.
+func WriteHTML(writer io.Writer, records []faafile.Record) error {
 	return writeWithFormat(writer, records, func(Table table.Writer) string {
 		Table.Style().HTML = table.HTMLOptions{
-			CSSClass:    "faadb-table",
+			CSSClass:    "faafile-table",
 			EmptyColumn: "&nbsp;",
 			EscapeText:  true,
 			Newline:     "<br/>",
@@ -108,19 +108,18 @@ func (ew *errWriter) Write(p []byte) (int, error) {
 }
 
 // WriteBriefResults writes a smaller subset of records.
-func WriteBriefResults(writer io.Writer, records []faadb.Record) error {
-	totalRecords := len(records)
+func WriteBriefResults(writer io.Writer, records []faafile.Record) error {
 	errWrite := &errWriter{w: writer}
 
-	for i, record := range records {
-		if totalRecords > 1 {
-			_, _ = fmt.Fprintf(errWrite, "--- Record %d of %d ---\n", i+1, totalRecords)
-		}
+	for _, record := range records {
 
-		_, _ = fmt.Fprintf(errWrite, "N-Number: %s\n", formatNNumber(record.NNumber))
-		_, _ = fmt.Fprintf(errWrite, "Name:     %s\n", record.Name)
-		_, _ = fmt.Fprintf(errWrite, "Location: %s, %s %s\n", record.City, record.State, record.ZipCode)
-		_, _ = fmt.Fprintf(errWrite, "Aircraft: %s (%s)\n", record.MfrMdlCode, record.YearMfr)
+		_, _ = fmt.Fprintf(errWrite, "N-Number,ModeSCode,ModeSCodeHex,TypeRegistrant,Name,City,State,Zip,County,Country,YearMfr,MfrMdlCode,Type\n")
+		_, _ = fmt.Fprintf(errWrite, "%s,", formatNNumber(record.NNumber))
+		_, _ = fmt.Fprintf(errWrite, "%s,%s,", record.ModeSCode, record.ModeSCodeHex)
+		_, _ = fmt.Fprintf(errWrite, "%s,%s,", record.TypeRegistrant, record.Name)
+		_, _ = fmt.Fprintf(errWrite, "%s,%s,%s,", record.City, record.State, record.ZipCode)
+		_, _ = fmt.Fprintf(errWrite, "%s,%s,", record.County, record.Country)
+		_, _ = fmt.Fprintf(errWrite, "%s,%s,%s\n", record.YearMfr, record.MfrMdlCode, record.TypeAircraft)
 	}
 
 	return errWrite.err

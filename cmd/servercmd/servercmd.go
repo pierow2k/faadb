@@ -1,4 +1,4 @@
-// Package servercmd handles the server sub-command for the nlookup application.
+// Package servercmd handles the server sub-command for the faadb application.
 // It starts a gin HTTP server to respond to API requests.
 package servercmd
 
@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/pierow2k/nlookup/internal/server"
+	"github.com/pierow2k/faadb/internal/server"
 	"github.com/spf13/cobra"
 )
 
@@ -48,11 +48,11 @@ type config struct {
 // cfg is the global configuration instance for the application.
 var cfg config
 
-// ServerCmd is the server sub-command for the nlookup application.
+// ServerCmd is the server sub-command for the faadb application.
 var ServerCmd = &cobra.Command{
 	Use:   "server",
-	Short: "Starts the nlookup HTTP API server",
-	Long: `The server command starts the nlookup HTTP API server.
+	Short: "Starts the faadb HTTP API server",
+	Long: `The server command starts the faadb HTTP API server.
 
 The server provides a RESTful interface for network lookup operations. It supports
 configurable bind address, port, and timeout settings. Trusted proxy configuration
@@ -60,13 +60,13 @@ is available for proper client IP extraction when deployed behind a reverse prox
 
 The server handles graceful shutdown on SIGINT and SIGTERM signals, allowing
 in-flight requests to complete before terminating.`,
-	Example: `  nlookup server
-  nlookup server --port 80
-  nlookup server --address 192.168.1.20 --port 443
-  nlookup server --trust 192.168.1.0/24,10.0.0.0/8
-  nlookup server --trust none
-  nlookup server --debug
-  nlookup server --read-timeout 30s --write-timeout 30s
+	Example: `  faadb server
+  faadb server --port 80
+  faadb server --address 192.168.1.20 --port 443
+  faadb server --trust 192.168.1.0/24,10.0.0.0/8
+  faadb server --trust none
+  faadb server --debug
+  faadb server --read-timeout 30s --write-timeout 30s
 `,
 	RunE: runFunction,
 }

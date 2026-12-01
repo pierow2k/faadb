@@ -1,7 +1,7 @@
-// Package main is the entry point for the nlookup application.
+// Package main is the entry point for the faadb application.
 package main
 
-import "github.com/pierow2k/nlookup/cmd"
+import "github.com/pierow2k/faadb/cmd"
 
 func main() {
 	cmd.Execute()
