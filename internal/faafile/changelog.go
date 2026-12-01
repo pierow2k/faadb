@@ -154,7 +154,7 @@ func finishPendingLog(ctx context.Context, database *sql.DB, expected pendingLog
 func publishStoredLog(ctx context.Context, transaction *sql.Tx, state updateState, expected pendingLog) error {
 	if expected.finalPath != "" && expected != state.log {
 		// A concurrent update may have recovered our log before we acquired the lock.
-		return expected.verifyPublished()
+		return expected.verify(expected.finalPath, "published")
 	}
 
 	if state.log.finalPath == "" {
@@ -185,16 +185,11 @@ func (log pendingLog) publish() error {
 			return fmt.Errorf("inspect final log: %w", err)
 		}
 		// The rename may have succeeded before the SQLite state was cleared.
-		return log.verifyPublished()
+		return log.verify(log.finalPath, "published")
 	}
 
-	info, err := os.Lstat(log.tempPath)
-	if err != nil {
-		return fmt.Errorf("inspect prepared log: %w", err)
-	}
-
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%w: prepared log is not a regular file", errInvalidLog)
+	if err := log.verify(log.tempPath, "prepared"); err != nil {
+		return err
 	}
 
 	if err := os.Rename(log.tempPath, log.finalPath); err != nil {
@@ -204,29 +199,29 @@ func (log pendingLog) publish() error {
 	return nil
 }
 
-func (log pendingLog) verifyPublished() error {
-	info, err := os.Lstat(log.finalPath)
+func (log pendingLog) verify(path, stage string) error {
+	info, err := os.Lstat(path)
 	if err != nil {
-		return fmt.Errorf("inspect published log %q: %w", log.finalPath, err)
+		return fmt.Errorf("inspect %s log %q: %w", stage, path, err)
 	}
 
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%w: published log %q is not a regular file", errInvalidLog, log.finalPath)
+		return fmt.Errorf("%w: %s log %q is not a regular file", errInvalidLog, stage, path)
 	}
 
-	file, err := os.Open(log.finalPath)
+	file, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("open published log %q: %w", log.finalPath, err)
+		return fmt.Errorf("open %s log %q: %w", stage, path, err)
 	}
 	defer func() { _ = file.Close() }()
 
 	hash := sha256.New()
 	if _, err := io.Copy(hash, file); err != nil {
-		return fmt.Errorf("read published log %q: %w", log.finalPath, err)
+		return fmt.Errorf("read %s log %q: %w", stage, path, err)
 	}
 
 	if hex.EncodeToString(hash.Sum(nil)) != log.digest {
-		return fmt.Errorf("%w: published log %q does not match the pending log", errInvalidLog, log.finalPath)
+		return fmt.Errorf("%w: %s log %q does not match the stored SHA-256", errInvalidLog, stage, path)
 	}
 
 	return nil

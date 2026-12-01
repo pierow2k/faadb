@@ -152,6 +152,46 @@ func TestRecoveryPreservesConflictingPublishedLog(t *testing.T) {
 	}
 }
 
+func TestRecoveryRejectsTruncatedPreparedLog(t *testing.T) {
+	t.Parallel()
+
+	database, path := recoveryFixture(t)
+	ctx := t.Context()
+
+	prepared, err := refreshDatabase(ctx, database, snapshotFixture(t, replacementNumber), 1, filepath.Dir(path), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Truncate(prepared.tempPath, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := finishPendingLog(ctx, database, prepared); !errors.Is(err, errInvalidLog) {
+		t.Fatalf("publishing truncated log = %v, want invalid log error", err)
+	}
+
+	if _, err := os.Stat(prepared.finalPath); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("truncated log appeared at the final path: %v", err)
+	}
+
+	if info, err := os.Stat(prepared.tempPath); err != nil || info.Size() != 0 {
+		t.Fatalf("truncated log was not retained: %v, error %v", info, err)
+	}
+
+	var stored pendingLog
+	if err := database.QueryRowContext(ctx, `SELECT pending_path, final_path, log_sha256 FROM faadb_update_state`).
+		Scan(&stored.tempPath, &stored.finalPath, &stored.digest); err != nil {
+		t.Fatal(err)
+	}
+
+	if stored != prepared {
+		t.Errorf("stored log = %+v, want %+v", stored, prepared)
+	}
+
+	verifyRegistration(t, path, replacementNumber)
+}
+
 func TestReserveLogFilenameCollision(t *testing.T) {
 	t.Parallel()
 
