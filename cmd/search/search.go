@@ -29,12 +29,13 @@ var cfg Config
 
 // SearchCmd is the search sub-command for the faadb application.
 var SearchCmd = &cobra.Command{
-	Use:   "search",
+	Use:   "search <N-number>",
 	Short: "Lookup aircraft registration by N-Number",
 	Long: `The search command retrieves aircraft registration information for a
 given N-Number.`,
 	Example: `  faadb search 733T  # All records containing 733T
   faadb search --exact N1776X # Exact match`,
+	Args: cobra.ExactArgs(1),
 	RunE: runFunction,
 }
 

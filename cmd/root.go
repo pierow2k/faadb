@@ -29,7 +29,7 @@ var rootCmd = &cobra.Command{
 It uses a local copy of the registration data for offline use and has the
 ability to retrieve updated data from the FAA on demand. It can output the
 registration information in a number of different output formats.`,
-	Example: `  faadb search  # Search by N-Number
+	Example: `  faadb search N1776X  # Search by N-Number
   faadb update  # Update the local database`,
 	Version: fmt.Sprintf(
 		"%s - built %s\nCopyright © %s Pierow2k\n%s",
