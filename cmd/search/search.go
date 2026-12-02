@@ -12,19 +12,21 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// config holds the application configuration populated from command-line flags.
+// config stores the database selection, match mode, and output flags for one search command.
 type config struct {
-	DBPath           string // Path to the registration SQLite database.
-	ExactSearch      bool   // Search for exact match.
-	OutputBrief      bool   // Output brief summary results.
-	OutputColorTable bool   // Output as color table.
-	OutputHTML       bool   // Output as HTML.
-	OutputJSON       bool   // Output results as JSON.
-	OutputMarkdown   bool   // Output as Markdown table.
-	OutputTextTable  bool   // Output as ASCII table.
+	DBPath           string // DBPath is the path supplied with --db.
+	ExactSearch      bool   // ExactSearch requires a full N-number match.
+	OutputBrief      bool   // OutputBrief selects a CSV summary.
+	OutputColorTable bool   // OutputColorTable records an explicit choice of the default color format.
+	OutputHTML       bool   // OutputHTML selects HTML tables.
+	OutputJSON       bool   // OutputJSON selects a JSON array.
+	OutputMarkdown   bool   // OutputMarkdown selects Markdown tables.
+	OutputTextTable  bool   // OutputTextTable selects plain-text tables.
 }
 
-// New constructs the search command with its own flags.
+// New returns a search command with independent flag values. The command
+// writes results to its output stream and sends diagnostics to logger,
+// which must be non-nil.
 func New(logger *slog.Logger) *cobra.Command {
 	var cfg config
 
@@ -57,7 +59,8 @@ given N-Number.`,
 	return command
 }
 
-// writeFormattedResults writes results in the selected output format.
+// writeFormattedResults writes records in the selected format, defaulting
+// to a color table.
 func (cfg config) writeFormattedResults(writer io.Writer, records []faafile.Record) error {
 	write := func(err error, format string) error {
 		if err != nil {
@@ -83,7 +86,8 @@ func (cfg config) writeFormattedResults(writer io.Writer, records []faafile.Reco
 	}
 }
 
-// run searches and writes the results in the selected format.
+// run looks up the validated N-number argument in the selected database.
+// A search with no matches succeeds and reports the outcome through logger.
 func (cfg config) run(cmd *cobra.Command, arg []string, logger *slog.Logger) error {
 	ctx := cmd.Context()
 

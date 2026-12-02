@@ -10,10 +10,12 @@ import (
 // DatabaseFilename is the filename used in the faadb user configuration directory.
 const DatabaseFilename = "faa_reg.sqlite"
 
+// errEmptyDatabasePath reports an explicit --db flag with an empty value.
 var errEmptyDatabasePath = errors.New("--db requires a non-empty database path")
 
-// ResolveDatabasePath returns an absolute path to the selected database.
-// An explicit --db path takes precedence over the user configuration directory.
+// ResolveDatabasePath returns an absolute path to the selected database. If
+// explicit is true, it requires a non-empty override. Otherwise it uses
+// [DatabaseFilename] in the faadb subdirectory of [os.UserConfigDir].
 func ResolveDatabasePath(override string, explicit bool) (string, error) {
 	path := override
 	if explicit {

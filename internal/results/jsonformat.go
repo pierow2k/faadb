@@ -8,45 +8,44 @@ import (
 	"github.com/pierow2k/faadb/internal/faafile"
 )
 
-// JSONRecord is a JSON-serializable representation of faafile.Record. It
-// provides explicit JSON tags with camelCase field names and converts the
-// fixed-size OtherNames array to a slice for cleaner output.
+// JSONRecord is the aircraft registration sent in CLI and HTTP JSON output.
+// Field names use camelCase. FAA codes and dates remain strings.
 type JSONRecord struct {
-	// NNumber is the aircraft registration number (tail number), e.g., "N12345".
+	// NNumber is the registration number without the N prefix, such as "12345".
 	NNumber string `json:"nNumber"`
 	// SerialNumber is the manufacturer's assigned serial number for the aircraft.
 	SerialNumber string `json:"serialNumber"`
-	// MfrMdlCode is the FAA-assigned manufacturer model code.
+	// MfrMdlCode identifies the aircraft manufacturer, model, and series.
 	MfrMdlCode string `json:"mfrMdlCode"`
-	// EngMfrMdl is the engine manufacturer and model designation.
+	// EngMfrMdl is the FAA code for the engine manufacturer and model.
 	EngMfrMdl string `json:"engMfrMdl"`
 	// YearMfr is the year of manufacture as a four-digit string.
 	YearMfr string `json:"yearMfr"`
-	// TypeRegistrant classifies the registrant type (e.g., Individual, Corporation).
+	// TypeRegistrant is the FAA code for the registrant type, such as individual or corporation.
 	TypeRegistrant string `json:"typeRegistrant"`
-	// Name is the primary registrant's legal name.
+	// Name is the first registrant name on the registration application.
 	Name string `json:"name"`
 	// Street is the first line of the registrant's street address.
 	Street string `json:"street"`
 	// Street2 is the second line of the registrant's street address, if applicable.
 	Street2 string `json:"street2"`
-	// City is the registrant's city of residence or business.
+	// City is the city in the registrant's mailing address.
 	City string `json:"city"`
 	// State is the registrant's two-letter state code.
 	State string `json:"state"`
 	// ZipCode is the registrant's postal ZIP code.
 	ZipCode string `json:"zipCode"`
-	// Region is the FAA region code where the aircraft is registered.
+	// Region is the FAA code for the registrant's region.
 	Region string `json:"region"`
-	// County is the registrant's county name.
+	// County is the FAA code for the registrant's mailing county.
 	County string `json:"county"`
-	// Country is the registrant's three-letter country code.
+	// Country is the two-character code for the registrant's mailing country.
 	Country string `json:"country"`
 	// LastActionDate is the date of the most recent action on this record (YYYYMMDD).
 	LastActionDate string `json:"lastActionDate"`
 	// CertIssueDate is the date the certificate was issued (YYYYMMDD).
 	CertIssueDate string `json:"certIssueDate"`
-	// Certification is the type of airworthiness certification held.
+	// Certification encodes the airworthiness class and approved operations.
 	Certification string `json:"certification"`
 	// TypeAircraft is the aircraft type classification code.
 	TypeAircraft string `json:"typeAircraft"`
@@ -54,17 +53,17 @@ type JSONRecord struct {
 	TypeEngine string `json:"typeEngine"`
 	// StatusCode indicates the current registration status.
 	StatusCode string `json:"statusCode"`
-	// ModeSCode is the Mode S transponder decimal code.
+	// ModeSCode is the aircraft transponder address in octal.
 	ModeSCode string `json:"modeSCode"`
-	// FractOwner indicates whether the aircraft has fractional ownership.
+	// FractOwner is "Y" for fractional ownership and blank otherwise.
 	FractOwner string `json:"fractOwner"`
-	// AirWorthDate is the date the airworthiness certificate was issued.
+	// AirWorthDate is the recorded airworthiness date.
 	AirWorthDate string `json:"airWorthDate"`
-	// OtherNames contains up to five additional registrant names from the FAA record.
+	// OtherNames lists the recorded co-owner or partnership names in source order.
 	OtherNames []string `json:"otherNames"`
 	// ExpirationDate is the registration expiration date (YYYYMMDD).
 	ExpirationDate string `json:"expirationDate"`
-	// UniqueID is the FAA-assigned unique identifier for this record.
+	// UniqueID is the FAA identifier used to match records across snapshots.
 	UniqueID string `json:"uniqueId"`
 	// KitMfr is the kit manufacturer name for amateur-built aircraft.
 	KitMfr string `json:"kitMfr"`
@@ -74,9 +73,8 @@ type JSONRecord struct {
 	ModeSCodeHex string `json:"modeSCodeHex"`
 }
 
-// ToJSONRecord converts an faafile.Record into a jsonRecord suitable for
-// JSON encoding. Empty strings in the OtherNames array are filtered out,
-// and the fixed-size array is converted to a slice.
+// ToJSONRecord converts record to a [JSONRecord] and skips blank other names.
+// When every other name is blank, the slice encodes as an empty JSON array.
 func ToJSONRecord(record faafile.Record) JSONRecord {
 	other := make([]string, 0, len(record.OtherNames))
 	for _, name := range record.OtherNames {
@@ -119,8 +117,8 @@ func ToJSONRecord(record faafile.Record) JSONRecord {
 	}
 }
 
-// ToJSONRecords converts a slice of faafile.Record to a slice of JSONRecord.
-// This prepares the data for serialization by the consumer (e.g., Gin).
+// ToJSONRecords converts records in input order. Empty input returns a
+// non-nil empty slice so the result encodes as a JSON array.
 func ToJSONRecords(records []faafile.Record) []JSONRecord {
 	jsonRecords := make([]JSONRecord, len(records))
 	for i, r := range records {
@@ -130,14 +128,8 @@ func ToJSONRecords(records []faafile.Record) []JSONRecord {
 	return jsonRecords
 }
 
-// ToJSON returns the given aircraft records as formatted JSON. Each record
-// is converted to camelCase field names for JSON output. Empty entries in
-// the OtherNames array are omitted.
-//
-// If indent is true, the JSON output is pretty-printed with two-space
-// indentation. Otherwise, compact JSON is produced.
-//
-// Returns an error if JSON marshaling fails.
+// ToJSON encodes records as a JSON array. If indent is true, it uses two
+// spaces per indentation level. It returns an empty string on an encoding error.
 func ToJSON(records []faafile.Record, indent bool) (string, error) {
 	jsonRecords := ToJSONRecords(records)
 
@@ -159,21 +151,14 @@ func ToJSON(records []faafile.Record, indent bool) (string, error) {
 	return string(data), nil
 }
 
-// WriteJSON writes the given aircraft records to the provided writer as
-// formatted JSON. Each record is converted to camelCase field names for
-// JSON output. Empty entries in the OtherNames array are omitted.
-//
-// The JSON output is pretty-printed with two-space indentation.
-//
-// Returns an error if JSON marshaling fails or if writing to the writer
-// fails.
+// WriteJSON writes a compact JSON array of records to writer without a
+// trailing newline. It returns any encoding or write error.
 func WriteJSON(writer io.Writer, records []faafile.Record) error {
 	data, err := ToJSON(records, false)
 	if err != nil {
 		return err
 	}
 
-	// _, err = fmt.Fprintln(writer, string(data))
 	_, err = fmt.Fprint(writer, data)
 	if err != nil {
 		return fmt.Errorf("writing output failed: %w", err)

@@ -1,5 +1,4 @@
-// Package results displays results of an faadb query in a variety of
-// output formats.
+// Package results formats FAA registration records for CLI and HTTP output.
 package results
 
 import (
@@ -10,13 +9,15 @@ import (
 	"github.com/pierow2k/faadb/internal/faafile"
 )
 
-// Minimum and Maximum table column widths.
 const (
+	// defaultMinWidth is the minimum display width of the field label column.
 	defaultMinWidth = 24
+	// defaultMaxWidth caps the display width of the field value column.
 	defaultMaxWidth = 80
 )
 
-// formatNNumber ensures that each nNumber is prefixed with the letter "N".
+// formatNNumber adds the display prefix N to a non-empty number that lacks
+// it. Existing N and n prefixes keep their original case.
 func formatNNumber(nNumber string) string {
 	if nNumber == "" || strings.HasPrefix(strings.ToUpper(nNumber), "N") {
 		return nNumber
@@ -25,9 +26,8 @@ func formatNNumber(nNumber string) string {
 	return "N" + nNumber
 }
 
-// buildRecordTable configures a table.Writer with the data from a single FAA record.
-// This function handles the structure and population of the table, separating data
-// organization from rendering.
+// buildRecordTable lays out one registration as field and value rows.
+// recordNumber is its one-based position in the output.
 func buildRecordTable(tableData table.Writer, recordNumber int, record faafile.Record) {
 	tableData.SetTitle("Record %d", recordNumber)
 	tableData.AppendHeader(table.Row{"Field", "Value"})
@@ -38,7 +38,6 @@ func buildRecordTable(tableData table.Writer, recordNumber int, record faafile.R
 	appendTechnicalDetails(tableData, record)
 	appendOtherNames(tableData, record.OtherNames[:])
 
-	// Apply column configurations for readability
 	tableData.SetColumnConfigs([]table.ColumnConfig{
 		{
 			Name:     "Field",
@@ -51,6 +50,7 @@ func buildRecordTable(tableData table.Writer, recordNumber int, record faafile.R
 	})
 }
 
+// appendAircraftDetails adds aircraft identifiers and manufacturing details, then a separator.
 func appendAircraftDetails(tableData table.Writer, record faafile.Record) {
 	tableData.AppendRows([]table.Row{
 		{"N-Number", formatNNumber(record.NNumber)},
@@ -62,6 +62,7 @@ func appendAircraftDetails(tableData table.Writer, record faafile.Record) {
 	tableData.AppendSeparator()
 }
 
+// appendRegistrantInfo adds the registrant and mailing address, then a separator.
 func appendRegistrantInfo(tableData table.Writer, record faafile.Record) {
 	tableData.AppendRows([]table.Row{
 		{"Registrant Type", record.TypeRegistrant},
@@ -78,6 +79,7 @@ func appendRegistrantInfo(tableData table.Writer, record faafile.Record) {
 	tableData.AppendSeparator()
 }
 
+// appendCertificationStatus adds dates and certification and registration codes, then a separator.
 func appendCertificationStatus(tableData table.Writer, record faafile.Record) {
 	tableData.AppendRows([]table.Row{
 		{"Last Action Date", record.LastActionDate},
@@ -93,6 +95,7 @@ func appendCertificationStatus(tableData table.Writer, record faafile.Record) {
 	tableData.AppendSeparator()
 }
 
+// appendTechnicalDetails adds transponder codes, the FAA ID, and kit details, then a separator.
 func appendTechnicalDetails(tableData table.Writer, record faafile.Record) {
 	tableData.AppendRows([]table.Row{
 		{"Mode S Code", record.ModeSCode},
@@ -104,6 +107,7 @@ func appendTechnicalDetails(tableData table.Writer, record faafile.Record) {
 	tableData.AppendSeparator()
 }
 
+// appendOtherNames writes the original name slots in order, including empty slots.
 func appendOtherNames(tableData table.Writer, names []string) {
 	for i, name := range names {
 		tableData.AppendRow(table.Row{

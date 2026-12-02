@@ -17,32 +17,47 @@ import (
 )
 
 const (
-	logTimestamp   = "2006-01-02_15-04-05.000000000-0700"
+	// logTimestamp records the update start time to nanosecond precision, with its UTC offset.
+	logTimestamp = "2006-01-02_15-04-05.000000000-0700"
+	// logPermissions grants the owner access to the prepared log.
 	logPermissions = 0o600
-	uniqueIDOrder  = ` AS m ORDER BY m."` + uniqueID + `" COLLATE BINARY`
+	// uniqueIDOrder makes SQLite order IDs bytewise, matching Go string comparison in the merge.
+	uniqueIDOrder = ` AS m ORDER BY m."` + uniqueID + `" COLLATE BINARY`
 )
 
 var (
 	previousRegistrations = selectRecords + "FROM " + masterTable + uniqueIDOrder
 	incomingRegistrations = selectRecords + "FROM " + incomingTable + uniqueIDOrder
 
-	errInvalidLog        = errors.New("invalid transaction log")
+	// errInvalidLog reports log paths, file type, or contents inconsistent with the stored log.
+	errInvalidLog = errors.New("invalid transaction log")
+	// errInvalidSnapshotID reports a missing or repeated FAA ID while comparing snapshots.
 	errInvalidSnapshotID = errors.New("blank or duplicate FAA unique ID in registration snapshot")
 )
 
+// pendingLog describes a prepared change log awaiting publication. A zero
+// value denotes an update with no pending log.
 type pendingLog struct {
 	tempPath  string
 	finalPath string
-	digest    string
+	// digest is the hex-encoded SHA-256 of the prepared file.
+	digest string
 }
 
+// registrationChange is one entry in the JSON Lines change log.
 type registrationChange struct {
-	Operation string  `json:"operation"`
-	UniqueID  string  `json:"uniqueId"`
-	Before    *Record `json:"before,omitempty"`
-	After     *Record `json:"after,omitempty"`
+	// Operation is "added", "modified", or "deleted".
+	Operation string `json:"operation"`
+	// UniqueID identifies the aircraft record across snapshots.
+	UniqueID string `json:"uniqueId"`
+	// Before holds the previous record for a modification or deletion.
+	Before *Record `json:"before,omitempty"`
+	// After holds the new record for an addition or modification.
+	After *Record `json:"after,omitempty"`
 }
 
+// prepareChangeLog writes, syncs, and hashes a pending log. An empty dir
+// disables logging. For unchanged input it prepares an empty log.
 func (updater *Updater) prepareChangeLog(
 	ctx context.Context, transaction *sql.Tx, hasPrevious, changed bool, dir string, started time.Time,
 ) (pendingLog, error) {
@@ -92,10 +107,13 @@ func (updater *Updater) prepareChangeLog(
 	return log, nil
 }
 
+// pendingLogPath derives a hidden path beside the final log so publication can rename it in place.
 func pendingLogPath(final string) string {
 	return filepath.Join(filepath.Dir(final), "."+filepath.Base(final)+".pending")
 }
 
+// reserveLog exclusively creates a temporary file for an available timestamped
+// log name. The caller closes the file and removes it on failure.
 func reserveLog(ctx context.Context, dir string, started time.Time) (*os.File, pendingLog, error) {
 	stamp := started.Format(logTimestamp)
 
@@ -135,6 +153,8 @@ func reserveLog(ctx context.Context, dir string, started time.Time) (*os.File, p
 	}
 }
 
+// finishPendingLog publishes a committed log and clears its recovery state
+// under the writer lock. A zero expected value requests recovery.
 func (updater *Updater) finishPendingLog(ctx context.Context, database *sql.DB, expected pendingLog) error {
 	transaction, err := beginUpdate(ctx, database)
 	if err != nil {
@@ -158,6 +178,8 @@ func (updater *Updater) finishPendingLog(ctx context.Context, database *sql.DB, 
 	return nil
 }
 
+// publishStoredLog publishes the pending file while transaction holds the
+// writer lock. If a concurrent update already published expected, it verifies that file.
 func (updater *Updater) publishStoredLog(
 	ctx context.Context, transaction *sql.Tx, state updateState, expected pendingLog,
 ) error {
@@ -183,6 +205,8 @@ func (updater *Updater) publishStoredLog(
 	return writeUpdateState(ctx, transaction, state)
 }
 
+// publish verifies the prepared file before renaming it. An existing final
+// file is accepted only if it matches the stored digest.
 func (log pendingLog) publish() error {
 	if !filepath.IsAbs(log.finalPath) || filepath.Ext(log.finalPath) != ".jsonl" ||
 		log.tempPath != pendingLogPath(log.finalPath) {
@@ -208,6 +232,8 @@ func (log pendingLog) publish() error {
 	return nil
 }
 
+// verify checks that path is a regular file with the stored SHA-256 digest.
+// stage identifies the file in errors.
 func (log pendingLog) verify(path, stage string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -236,12 +262,16 @@ func (log pendingLog) verify(path, stage string) error {
 	return nil
 }
 
+// registrationStream tracks one current registration in a query ordered by FAA ID.
 type registrationStream struct {
 	rows   *sql.Rows
 	record Record
-	valid  bool
+	// valid reports whether record is available for comparison.
+	valid bool
 }
 
+// openRegistrationStream opens the ordered query and advances to its first
+// record. The caller closes the returned stream's rows on success.
 func openRegistrationStream(ctx context.Context, transaction *sql.Tx, query string) (registrationStream, error) {
 	//nolint:rowserrcheck // registrationStream.next checks the query errors when it advances the cursor.
 	rows, err := transaction.QueryContext(ctx, query)
@@ -259,6 +289,8 @@ func openRegistrationStream(ctx context.Context, transaction *sql.Tx, query stri
 	return stream, nil
 }
 
+// next advances to a new registration, rejecting blank or repeated IDs.
+// End of input clears valid without an error.
 func (stream *registrationStream) next() error {
 	stream.valid = stream.rows != nil && stream.rows.Next()
 	if !stream.valid {
@@ -285,7 +317,8 @@ func (stream *registrationStream) next() error {
 	return nil
 }
 
-// writeChanges merges two ordered streams so memory use does not grow with the dataset.
+// writeChanges streams differences in FAA ID order to encoder. With no
+// previous snapshot, every incoming registration is an addition.
 func writeChanges(ctx context.Context, transaction *sql.Tx, hasPrevious bool, encoder *json.Encoder) error {
 	var before registrationStream
 
@@ -308,6 +341,8 @@ func writeChanges(ctx context.Context, transaction *sql.Tx, hasPrevious bool, en
 	return mergeChanges(encoder, &before, &after)
 }
 
+// mergeChanges advances whichever stream has the lower FAA ID, or both
+// when the IDs match. It encodes changes before advancing either stream.
 func mergeChanges(encoder *json.Encoder, before, after *registrationStream) error {
 	for before.valid || after.valid {
 		change, advanceBefore, advanceAfter := compareRegistrations(before, after)
@@ -333,6 +368,9 @@ func mergeChanges(encoder *json.Encoder, before, after *registrationStream) erro
 	return nil
 }
 
+// compareRegistrations compares the current FAA IDs and returns a change
+// and flags for which streams to advance. Record pointers borrow the current
+// stream values and must be consumed before advancing. At least one stream must be valid.
 func compareRegistrations(before, after *registrationStream) (registrationChange, bool, bool) {
 	switch {
 	case !before.valid || (after.valid && after.record.UniqueID < before.record.UniqueID):

@@ -1,7 +1,3 @@
-// Package faafile provides utilities for working with FAA aircraft database
-// files. It supports downloading, extracting, and normalizing CSV data
-// from FAA ZIP archives, with a focus on the Aircraft Registration Master
-// File.
 package faafile
 
 import (
@@ -14,69 +10,53 @@ import (
 	"strings"
 )
 
-// bufferSize is the read/write buffer size used for CSV normalization.
-// A 1 MiB buffer reduces system calls when processing large files.
+// bufferSize reduces the number of reads and writes for large CSV files and change logs.
 const bufferSize = 1 << 20 // 1 MiB
 
-// normalizeCSV reads CSV data from src, normalizes each record by trimming
-// trailing spaces from field values, and writes the normalized output to dst.
-// It returns the number of data records processed (excluding the header) and
-// any error encountered.
-//
-// The function validates that each record has the same number of fields as
-// the header. Context cancellation is supported and will stop processing early.
+// normalizeCSV trims trailing ASCII spaces from src and writes the CSV to dst.
+// Each data row must have as many fields as the header. The returned count
+// excludes the header and can be partial on error.
 func normalizeCSV(
 	ctx context.Context,
 	src io.Reader,
 	dst io.Writer,
 ) (int64, error) {
-	// Use a buffered reader to reduce system calls when reading large files.
 	reader := csv.NewReader(bufio.NewReaderSize(src, bufferSize))
 
-	// Enable LazyQuotes to handle non-standard CSV formatting, such as
-	// unquoted fields containing quote characters. This prevents the
-	// "bare " in non-quoted-field" error.
+	// FAA fields can contain bare quotation marks.
 	reader.LazyQuotes = true
 
-	// ReuseRecord reduces memory allocations by reusing the record slice
-	// between reads. This is safe because each record is fully processed
-	// before the next Read call.
+	// The writer consumes each record before the reader reuses its slice.
 	reader.ReuseRecord = true
 
-	// Use a buffered writer to reduce system calls when writing large files.
 	bufferedWriter := bufio.NewWriterSize(dst, bufferSize)
 	writer := csv.NewWriter(bufferedWriter)
 
-	// Read and process the header row first.
 	header, err := reader.Read()
 	if err != nil {
 		return 0, fmt.Errorf("read CSV header: %w", err)
 	}
 
-	// Set the expected field count based on the header.
 	reader.FieldsPerRecord = len(header)
 
-	// Normalize header fields in place.
 	trimRecord(header)
 
 	if err := writer.Write(header); err != nil {
 		return 0, fmt.Errorf("write CSV header: %w", err)
 	}
 
-	// Process remaining records, starting from line 2 (line 1 is the header).
 	recordCount, err := processRecords(ctx, reader, writer)
 	if err != nil {
 		return recordCount, err
 	}
 
-	// Flush the CSV writer to ensure all data is written to the buffered writer.
+	// Flush the CSV writer before flushing its destination buffer.
 	writer.Flush()
 
 	if err := writer.Error(); err != nil {
 		return recordCount, fmt.Errorf("flush CSV writer: %w", err)
 	}
 
-	// Flush the buffered writer to ensure all data is written to dst.
 	if err := bufferedWriter.Flush(); err != nil {
 		return recordCount, fmt.Errorf("flush output buffer: %w", err)
 	}
@@ -84,11 +64,8 @@ func normalizeCSV(
 	return recordCount, nil
 }
 
-// processRecords iterates through CSV records from the reader, normalizes
-// each record, and writes it to the writer. It returns the number of records
-// processed and any error encountered.
-//
-// Context cancellation is checked before each record is processed.
+// processRecords writes trimmed rows after the header and returns the count
+// accepted by writer, including on error. It checks ctx before each read.
 func processRecords(
 	ctx context.Context,
 	reader *csv.Reader,
@@ -96,9 +73,8 @@ func processRecords(
 ) (int64, error) {
 	var recordCount int64
 
-	// Process remaining records, starting from line 2 (line 1 is the header).
+	// Count the header as the first CSV record for error messages.
 	for lineNumber := 2; ; lineNumber++ {
-		// Check for context cancellation before processing each record.
 		select {
 		case <-ctx.Done():
 			return recordCount, fmt.Errorf("processing interrupted: %w", ctx.Err())
@@ -118,7 +94,6 @@ func processRecords(
 			)
 		}
 
-		// Normalize record fields in place.
 		trimRecord(record)
 
 		if err := writer.Write(record); err != nil {
@@ -135,8 +110,7 @@ func processRecords(
 	return recordCount, nil
 }
 
-// trimRecord removes trailing spaces from each field in the record slice.
-// The modification is performed in place to avoid additional allocations.
+// trimRecord removes trailing ASCII spaces from each field in place.
 func trimRecord(record []string) {
 	for i := range record {
 		record[i] = strings.TrimRight(record[i], " ")

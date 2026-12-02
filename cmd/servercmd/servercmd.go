@@ -1,5 +1,4 @@
-// Package servercmd handles the server sub-command for the faadb application.
-// It starts a gin HTTP server to respond to API requests.
+// Package servercmd implements the faadb server command and manages the HTTP server lifecycle.
 package servercmd
 
 import (
@@ -19,30 +18,36 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// Server configuration defaults and timeout values.
 const (
-	defaultServerAddress    = "0.0.0.0"
-	defaultServerPort       = "8080"
-	defaultTrustedProxies   = "none"
+	defaultServerAddress  = "0.0.0.0"
+	defaultServerPort     = "8080"
+	defaultTrustedProxies = "none"
+	// gracefulShutdownTimeout is how long in-flight requests may finish before forced closure.
 	gracefulShutdownTimeout = 10 * time.Second
-	idleTimeout             = 30 * time.Second
-	readHeaderTimeout       = 5 * time.Second
-	readTimeout             = 10 * time.Second
-	writeTimeout            = 10 * time.Second
+	// idleTimeout limits the wait for another request on a keep-alive connection.
+	idleTimeout = 30 * time.Second
+	// readHeaderTimeout limits how long clients can take to send request headers.
+	readHeaderTimeout = 5 * time.Second
+	// readTimeout is the default deadline for reading a request, including its body.
+	readTimeout = 10 * time.Second
+	// writeTimeout is the default deadline for writing a response.
+	writeTimeout = 10 * time.Second
 )
 
-// config holds the application configuration populated from command-line flags.
+// config stores the network settings and database override for one server command.
 type config struct {
-	dbPath         string        // Path to the registration SQLite database
-	debugMode      bool          // Run gin in debug mode
-	readTimeout    time.Duration // Timeout for reading entire request
-	serverAddress  string        // Server address
-	serverPort     string        // Server port
-	trustedProxies string        // Trusted proxy CIDRs/IPs
-	writeTimeout   time.Duration // Timeout for writing response
+	dbPath         string
+	debugMode      bool
+	readTimeout    time.Duration
+	serverAddress  string
+	serverPort     string
+	trustedProxies string
+	writeTimeout   time.Duration
 }
 
-// New constructs the server command with its own flags.
+// New returns a server command with independent flag values. It uses
+// logger for startup and shutdown and handles SIGINT and SIGTERM while running.
+// logger must be non-nil.
 func New(logger *slog.Logger) *cobra.Command {
 	var cfg config
 
@@ -92,12 +97,14 @@ in-flight requests to complete before terminating.`,
 	return command
 }
 
+// run serves the API for databasePath until ctx is canceled or the listener fails.
+// On cancellation it drains active requests up to the shutdown deadline,
+// then waits for the serving goroutine to exit.
 func (cfg config) run(ctx context.Context, logger *slog.Logger, databasePath string) error {
 	if ctx.Err() != nil {
 		return nil
 	}
 
-	// Initialize and configure the Gin engine with API endpoints.
 	router := server.New(cfg.debugMode, databasePath)
 
 	if err := server.SetTrustedProxies(router, cfg.trustedProxies); err != nil {
@@ -137,6 +144,7 @@ func (cfg config) run(ctx context.Context, logger *slog.Logger, databasePath str
 		logger.InfoContext(ctx, "shutting down server", "reason", context.Cause(ctx))
 	}
 
+	// Give in-flight requests a fresh deadline after the serving context is canceled.
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gracefulShutdownTimeout)
 	defer cancel()
 
@@ -151,6 +159,7 @@ func (cfg config) run(ctx context.Context, logger *slog.Logger, databasePath str
 	return serveError(<-serverErr)
 }
 
+// serveError treats normal HTTP server closure as a successful exit.
 func serveError(err error) error {
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil

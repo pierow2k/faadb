@@ -13,8 +13,10 @@ import (
 // ErrEmptySearchTerm reports a lookup with no N-number after normalization.
 var ErrEmptySearchTerm = errors.New("enter an N-number or a partial N-number after the optional N prefix")
 
+// selectRecords is the shared SELECT prefix for registration queries using table alias m.
 var selectRecords = recordProjection()
 
+// recordProjection selects FAA fields in scanner order and maps SQL NULLs to empty strings.
 func recordProjection() string {
 	columns := make([]string, len(masterColumns))
 	for index, name := range masterColumns {
@@ -24,44 +26,44 @@ func recordProjection() string {
 	return "SELECT " + strings.Join(columns, ", ") + " "
 }
 
-// Record represents a single aircraft registration from the FAA Aircraft
-// Registration Master File.
+// Record is one row from the FAA Aircraft Registration Master File. FAA
+// codes and dates remain strings so leading zeros are preserved.
 type Record struct {
-	// NNumber is the aircraft registration number (tail number), e.g., "N12345".
+	// NNumber is the registration number without the N prefix, such as "12345".
 	NNumber string `json:"nNumber"`
 	// SerialNumber is the manufacturer's assigned serial number for the aircraft.
 	SerialNumber string `json:"serialNumber"`
-	// MfrMdlCode is the FAA-assigned manufacturer model code.
+	// MfrMdlCode identifies the aircraft manufacturer, model, and series.
 	MfrMdlCode string `json:"mfrMdlCode"`
-	// EngMfrMdl is the engine manufacturer and model designation.
+	// EngMfrMdl is the FAA code for the engine manufacturer and model.
 	EngMfrMdl string `json:"engMfrMdl"`
 	// YearMfr is the year of manufacture as a four-digit string.
 	YearMfr string `json:"yearMfr"`
-	// TypeRegistrant classifies the registrant type (e.g., Individual, Corporation).
+	// TypeRegistrant is the FAA code for the registrant type, such as individual or corporation.
 	TypeRegistrant string `json:"typeRegistrant"`
-	// Name is the primary registrant's legal name.
+	// Name is the first registrant name on the registration application.
 	Name string `json:"name"`
 	// Street is the first line of the registrant's street address.
 	Street string `json:"street"`
 	// Street2 is the second line of the registrant's street address, if applicable.
 	Street2 string `json:"street2"`
-	// City is the registrant's city of residence or business.
+	// City is the city in the registrant's mailing address.
 	City string `json:"city"`
 	// State is the registrant's two-letter state code.
 	State string `json:"state"`
 	// ZipCode is the registrant's postal ZIP code.
 	ZipCode string `json:"zipCode"`
-	// Region is the FAA region code where the aircraft is registered.
+	// Region is the FAA code for the registrant's region.
 	Region string `json:"region"`
-	// County is the registrant's county name.
+	// County is the FAA code for the registrant's mailing county.
 	County string `json:"county"`
-	// Country is the registrant's three-letter country code.
+	// Country is the two-character code for the registrant's mailing country.
 	Country string `json:"country"`
 	// LastActionDate is the date of the most recent action on this record (YYYYMMDD).
 	LastActionDate string `json:"lastActionDate"`
 	// CertIssueDate is the date the certificate was issued (YYYYMMDD).
 	CertIssueDate string `json:"certIssueDate"`
-	// Certification is the type of airworthiness certification held.
+	// Certification encodes the airworthiness class and approved operations.
 	Certification string `json:"certification"`
 	// TypeAircraft is the aircraft type classification code.
 	TypeAircraft string `json:"typeAircraft"`
@@ -69,17 +71,17 @@ type Record struct {
 	TypeEngine string `json:"typeEngine"`
 	// StatusCode indicates the current registration status.
 	StatusCode string `json:"statusCode"`
-	// ModeSCode is the Mode S transponder decimal code.
+	// ModeSCode is the aircraft transponder address in octal.
 	ModeSCode string `json:"modeSCode"`
-	// FractOwner indicates whether the aircraft has fractional ownership.
+	// FractOwner is "Y" for fractional ownership and blank otherwise.
 	FractOwner string `json:"fractOwner"`
-	// AirWorthDate is the date the airworthiness certificate was issued.
+	// AirWorthDate is the recorded airworthiness date.
 	AirWorthDate string `json:"airWorthDate"`
-	// OtherNames contains up to five additional registrant names from the FAA record.
+	// OtherNames holds the five FAA co-owner or partnership name slots. Unused slots are empty.
 	OtherNames [5]string `json:"otherNames"`
 	// ExpirationDate is the registration expiration date (YYYYMMDD).
 	ExpirationDate string `json:"expirationDate"`
-	// UniqueID is the FAA-assigned unique identifier for this record.
+	// UniqueID is the FAA identifier used to match records across snapshots.
 	UniqueID string `json:"uniqueId"`
 	// KitMfr is the kit manufacturer name for amateur-built aircraft.
 	KitMfr string `json:"kitMfr"`
@@ -89,11 +91,8 @@ type Record struct {
 	ModeSCodeHex string `json:"modeSCodeHex"`
 }
 
-// normalizeNNumber removes the leading 'N' or 'n' prefix from an aircraft
-// N-Number. This standardizes N-Numbers for consistent comparison, as the
-// FAA database stores numbers without the 'N' prefix in the first column.
-//
-// Example: "N12345" becomes "12345", "n12345" becomes "12345".
+// normalizeNNumber removes an optional leading N or n to match FAA storage.
+// It returns [ErrEmptySearchTerm] if the remaining term is empty.
 func normalizeNNumber(nNumber string) (string, error) {
 	if len(nNumber) > 0 && (nNumber[0] == 'N' || nNumber[0] == 'n') {
 		nNumber = nNumber[1:]
@@ -106,9 +105,10 @@ func normalizeNNumber(nNumber string) (string, error) {
 	return nNumber, nil
 }
 
-// FindByNNumber reads matching registrations from a SQLite file in import order.
-// Matching is case-insensitive, ignores a leading N in the term, and uses
-// literal substring matching when exactMatch is false.
+// FindByNNumber opens filename read-only and returns matches in import order.
+// It ignores an optional leading N or n and folds ASCII case. If exactMatch
+// is false, the term is a literal substring. It returns a nil slice when
+// there are no matches and [ErrEmptySearchTerm] for an empty normalized term.
 func FindByNNumber(ctx context.Context, filename, nNumber string, exactMatch bool) ([]Record, error) {
 	term, err := normalizeNNumber(nNumber)
 	if err != nil {
@@ -149,6 +149,8 @@ func FindByNNumber(ctx context.Context, filename, nNumber string, exactMatch boo
 	return matches, nil
 }
 
+// openSearchDatabase returns a read-only SQLite handle for filename. The
+// caller closes it. SQLite checks the file when the handle first queries it.
 func openSearchDatabase(filename string) (*sql.DB, error) {
 	path, err := filepath.Abs(filename)
 	if err != nil {
@@ -163,6 +165,8 @@ func openSearchDatabase(filename string) (*sql.DB, error) {
 	return database, nil
 }
 
+// searchPredicate selects the indexed case-insensitive equality check or a
+// literal substring check. Both predicates use one bound term.
 func searchPredicate(exactMatch bool) string {
 	if exactMatch {
 		return `m."N-NUMBER" COLLATE NOCASE = ?`
@@ -171,6 +175,8 @@ func searchPredicate(exactMatch bool) string {
 	return `instr(lower(m."N-NUMBER"), lower(?)) > 0`
 }
 
+// sqliteDSN encodes an absolute filesystem path as a SQLite URI, preserving
+// literal path characters. A non-empty txLock selects the transaction lock mode.
 func sqliteDSN(path, mode, txLock string) string {
 	path = filepath.ToSlash(path)
 	if !strings.HasPrefix(path, "/") {
@@ -178,6 +184,7 @@ func sqliteDSN(path, mode, txLock string) string {
 		path = "/" + path
 	}
 
+	// Allow SQLite to wait up to five seconds for a lock during one operation.
 	query := url.Values{"mode": {mode}, "_busy_timeout": {"5000"}}
 	if txLock != "" {
 		query.Set("_txlock", txLock)
@@ -188,6 +195,8 @@ func sqliteDSN(path, mode, txLock string) string {
 	return dsn.String()
 }
 
+// scanRecord reads the current row from the shared projection. If rowID is
+// non-nil, the row must end with the generated import-order ID, which is stored in rowID.
 func scanRecord(rows *sql.Rows, rowID *int64) (Record, error) {
 	var record Record
 

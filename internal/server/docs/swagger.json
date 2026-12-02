@@ -136,7 +136,7 @@
             "type": "object",
             "properties": {
                 "airWorthDate": {
-                    "description": "AirWorthDate is the date the airworthiness certificate was issued.",
+                    "description": "AirWorthDate is the recorded airworthiness date.",
                     "type": "string"
                 },
                 "certIssueDate": {
@@ -144,23 +144,23 @@
                     "type": "string"
                 },
                 "certification": {
-                    "description": "Certification is the type of airworthiness certification held.",
+                    "description": "Certification encodes the airworthiness class and approved operations.",
                     "type": "string"
                 },
                 "city": {
-                    "description": "City is the registrant's city of residence or business.",
+                    "description": "City is the city in the registrant's mailing address.",
                     "type": "string"
                 },
                 "country": {
-                    "description": "Country is the registrant's three-letter country code.",
+                    "description": "Country is the two-character code for the registrant's mailing country.",
                     "type": "string"
                 },
                 "county": {
-                    "description": "County is the registrant's county name.",
+                    "description": "County is the FAA code for the registrant's mailing county.",
                     "type": "string"
                 },
                 "engMfrMdl": {
-                    "description": "EngMfrMdl is the engine manufacturer and model designation.",
+                    "description": "EngMfrMdl is the FAA code for the engine manufacturer and model.",
                     "type": "string"
                 },
                 "expirationDate": {
@@ -168,7 +168,7 @@
                     "type": "string"
                 },
                 "fractOwner": {
-                    "description": "FractOwner indicates whether the aircraft has fractional ownership.",
+                    "description": "FractOwner is \"Y\" for fractional ownership and blank otherwise.",
                     "type": "string"
                 },
                 "kitMfr": {
@@ -184,11 +184,11 @@
                     "type": "string"
                 },
                 "mfrMdlCode": {
-                    "description": "MfrMdlCode is the FAA-assigned manufacturer model code.",
+                    "description": "MfrMdlCode identifies the aircraft manufacturer, model, and series.",
                     "type": "string"
                 },
                 "modeSCode": {
-                    "description": "ModeSCode is the Mode S transponder decimal code.",
+                    "description": "ModeSCode is the aircraft transponder address in octal.",
                     "type": "string"
                 },
                 "modeSCodeHex": {
@@ -196,22 +196,22 @@
                     "type": "string"
                 },
                 "nNumber": {
-                    "description": "NNumber is the aircraft registration number (tail number), e.g., \"N12345\".",
+                    "description": "NNumber is the registration number without the N prefix, such as \"12345\".",
                     "type": "string"
                 },
                 "name": {
-                    "description": "Name is the primary registrant's legal name.",
+                    "description": "Name is the first registrant name on the registration application.",
                     "type": "string"
                 },
                 "otherNames": {
-                    "description": "OtherNames contains up to five additional registrant names from the FAA record.",
+                    "description": "OtherNames lists the recorded co-owner or partnership names in source order.",
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
                 },
                 "region": {
-                    "description": "Region is the FAA region code where the aircraft is registered.",
+                    "description": "Region is the FAA code for the registrant's region.",
                     "type": "string"
                 },
                 "serialNumber": {
@@ -243,11 +243,11 @@
                     "type": "string"
                 },
                 "typeRegistrant": {
-                    "description": "TypeRegistrant classifies the registrant type (e.g., Individual, Corporation).",
+                    "description": "TypeRegistrant is the FAA code for the registrant type, such as individual or corporation.",
                     "type": "string"
                 },
                 "uniqueId": {
-                    "description": "UniqueID is the FAA-assigned unique identifier for this record.",
+                    "description": "UniqueID is the FAA identifier used to match records across snapshots.",
                     "type": "string"
                 },
                 "yearMfr": {

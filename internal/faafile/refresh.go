@@ -16,6 +16,7 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
+// createUpdateState defines the single-row table for snapshot metadata and log recovery.
 const createUpdateState = `
 CREATE TABLE IF NOT EXISTS main.faadb_update_state (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -28,24 +29,35 @@ CREATE TABLE IF NOT EXISTS main.faadb_update_state (
 )`
 
 var (
+	// errMissingMaster reports a database that lacks a registration table.
 	errMissingMaster = errors.New("existing SQLite database has no MASTER table")
-	errEmptyCSV      = errors.New("FAA CSV contains no registration records")
+	// errEmptyCSV reports a normalized CSV with a header and no registrations.
+	errEmptyCSV = errors.New("FAA CSV contains no registration records")
 )
 
+// updateState tracks the last committed snapshot and any log awaiting publication.
 type updateState struct {
-	csvBytes  int64
+	// csvBytes is the size of the normalized CSV in bytes. Zero means no baseline is available.
+	csvBytes int64
+	// csvDigest is the hex-encoded SHA-256 of the normalized CSV.
 	csvDigest string
-	revision  string
-	log       pendingLog
+	// revision is the opaque snapshot ID used to reject stale search cursors.
+	revision string
+	log      pendingLog
 }
 
+// transactionStarter lets refreshes begin a transaction through a database
+// handle or the pinned connection that owns the staging attachment.
 type transactionStarter interface {
+	// BeginTx starts a transaction using ctx for its lifetime. The caller completes it.
 	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
 }
 
-// beginUpdate waits for another updater to release SQLite's writer lock.
+// beginUpdate acquires the SQLite writer lock, retrying SQLITE_BUSY until
+// the lock is available or ctx is canceled. database must use immediate transactions.
 func beginUpdate(ctx context.Context, database transactionStarter) (*sql.Tx, error) {
 	const (
+		// Mask off extended SQLite result bits before checking the primary code.
 		primaryErrorMask = 0xff
 		retryDelay       = 50 * time.Millisecond
 	)
@@ -69,6 +81,7 @@ func beginUpdate(ctx context.Context, database transactionStarter) (*sql.Tx, err
 	}
 }
 
+// hasTable reports whether the main schema contains a table with name, ignoring case.
 func hasTable(ctx context.Context, transaction *sql.Tx, name string) (bool, error) {
 	var exists bool
 
@@ -82,6 +95,8 @@ func hasTable(ctx context.Context, transaction *sql.Tx, name string) (bool, erro
 	return exists, nil
 }
 
+// readUpdateState reads the last committed metadata. It returns zero state
+// if the table or its metadata row is absent.
 func readUpdateState(ctx context.Context, transaction *sql.Tx) (updateState, error) {
 	var state updateState
 
@@ -103,6 +118,7 @@ func readUpdateState(ctx context.Context, transaction *sql.Tx) (updateState, err
 	return state, nil
 }
 
+// writeUpdateState inserts or replaces the single metadata row in transaction.
 func writeUpdateState(ctx context.Context, transaction *sql.Tx, state updateState) error {
 	_, err := transaction.ExecContext(ctx, `
 	    INSERT INTO main.faadb_update_state (
@@ -120,6 +136,9 @@ func writeUpdateState(ctx context.Context, transaction *sql.Tx, state updateStat
 	return nil
 }
 
+// validateExistingMaster reports whether a compatible MASTER table exists.
+// An empty database is ready for a first import. It rejects an incompatible
+// table or a populated schema unrelated to registrations.
 func validateExistingMaster(ctx context.Context, transaction *sql.Tx) (bool, error) {
 	exists, err := hasTable(ctx, transaction, "MASTER")
 	if err != nil {
@@ -161,6 +180,8 @@ func validateExistingMaster(ctx context.Context, transaction *sql.Tx) (bool, err
 	return true, nil
 }
 
+// refreshDatabase checks for identical input and stages changed rows outside
+// the writer transaction. It returns any prepared log for the caller to publish.
 func (updater *Updater) refreshDatabase(
 	ctx context.Context, database *sql.DB, source normalizedSnapshot, logDir string, started time.Time,
 ) (pendingLog, error) {
@@ -210,6 +231,8 @@ func (updater *Updater) refreshDatabase(
 	return prepared, err
 }
 
+// detachStagingDatabase removes the private attachment even if ctx is canceled.
+// It discards the connection if the attachment cannot be removed.
 func detachStagingDatabase(ctx context.Context, connection *sql.Conn) {
 	if _, err := connection.ExecContext(context.WithoutCancel(ctx), "DETACH DATABASE staging"); err != nil {
 		// Discard the pooled connection if its private attachment could not be removed.
@@ -217,6 +240,8 @@ func detachStagingDatabase(ctx context.Context, connection *sql.Conn) {
 	}
 }
 
+// buildStagingDatabase rewinds source and imports it into a private database
+// at path. It commits and closes the staging database before returning success.
 func buildStagingDatabase(ctx context.Context, path string, source io.ReadSeeker) error {
 	if _, err := source.Seek(0, io.SeekStart); err != nil {
 		return fmt.Errorf("rewind normalized CSV: %w", err)
@@ -249,6 +274,9 @@ func buildStagingDatabase(ctx context.Context, path string, source io.ReadSeeker
 	return nil
 }
 
+// applySnapshot checks the latest state under the writer lock and installs
+// staged changes or records an unchanged refresh. A false result without
+// an error means the changed input still needs staging.
 func (updater *Updater) applySnapshot(
 	ctx context.Context, database transactionStarter, proposed updateState, staged bool, logDir string, started time.Time,
 ) (pendingLog, bool, error) {
@@ -290,6 +318,8 @@ func (updater *Updater) applySnapshot(
 	return prepared, true, nil
 }
 
+// refreshBase recovers any pending log and checks the proposed CSV size and
+// existing schema. Its bool reports whether a compatible MASTER table exists.
 func (updater *Updater) refreshBase(
 	ctx context.Context, transaction *sql.Tx, csvBytes int64,
 ) (updateState, bool, error) {
@@ -311,6 +341,8 @@ func (updater *Updater) refreshBase(
 	return state, exists, err
 }
 
+// commitSnapshot commits the replacement and its metadata together. An
+// unchanged snapshot retains its revision and records only a new log if requested.
 func (updater *Updater) commitSnapshot(
 	ctx context.Context, transaction *sql.Tx, previous, proposed updateState, prepared pendingLog, unchanged bool,
 ) error {
@@ -334,6 +366,7 @@ func (updater *Updater) commitSnapshot(
 	return commitRefresh(transaction)
 }
 
+// commitRefresh commits transaction and labels errors at the registration refresh boundary.
 func commitRefresh(transaction *sql.Tx) error {
 	if err := transaction.Commit(); err != nil {
 		return fmt.Errorf("commit registration refresh: %w", err)
@@ -342,6 +375,8 @@ func commitRefresh(transaction *sql.Tx) error {
 	return nil
 }
 
+// installIncoming rebuilds MASTER in import order and records the new
+// snapshot metadata in the same transaction.
 func installIncoming(ctx context.Context, transaction *sql.Tx, state updateState) error {
 	for _, query := range []string{
 		"DROP TABLE IF EXISTS " + masterTable,
@@ -359,6 +394,8 @@ func installIncoming(ctx context.Context, transaction *sql.Tx, state updateState
 	return writeUpdateState(ctx, transaction, state)
 }
 
+// hasSnapshotRevision reports whether the main update-state table has a
+// snapshot_revision column. An absent table also returns false.
 func hasSnapshotRevision(ctx context.Context, transaction *sql.Tx) (bool, error) {
 	var exists bool
 

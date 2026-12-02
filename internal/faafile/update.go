@@ -1,6 +1,5 @@
-// Package faafile provides utilities for working with FAA aircraft database
-// files. It refreshes and queries a SQLite copy of the FAA Aircraft
-// Registration Master File.
+// Package faafile imports the FAA Aircraft Registration Master File into
+// SQLite and provides read-only registration lookups.
 package faafile
 
 import (
@@ -20,23 +19,22 @@ import (
 )
 
 const (
-	maxArchiveSize  int64 = 256 << 20 // 256 MiB
-	downloadTimeout       = 10 * time.Minute
+	// maxArchiveSize caps the downloaded ZIP in bytes.
+	maxArchiveSize int64 = 256 << 20 // 256 MiB
+	// downloadTimeout bounds the request and transfer of the archive.
+	downloadTimeout = 10 * time.Minute
 
-	// maxMasterSize is the maximum expected file size of the uncompressed
-	// registrationDataFile.
+	// maxMasterSize caps the uncompressed registration CSV in bytes.
 	maxMasterSize int64 = 300 << 20 // 300 MiB
 
-	// maxPercentSizeDifference specifies the percentage difference between
-	// the previous successful import and the downloaded file.
+	// maxPercentSizeDifference limits the change from the last committed
+	// normalized CSV size in either direction.
 	maxPercentSizeDifference = 20
 
 	// registrationDataFile is the file name of the Aircraft Registration Master File.
 	registrationDataFile = "MASTER.txt"
 
-	// userAgent is the HTTP User-Agent header sent with download requests.
-	// Some servers reject requests with Go's default user agent, so this
-	// mimics a common browser to ensure successful downloads.
+	// userAgent uses a browser identifier for servers that reject Go's default agent.
 	userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
 		"AppleWebKit/537.36 (KHTML, like Gecko) " +
 		"Chrome/114.0.0.0 Safari/537.36"
@@ -67,13 +65,10 @@ var (
 	ErrArchiveTooLarge = errors.New("downloaded archive exceeds size limit")
 )
 
-// downloadToTempZip downloads a file from url to a temporary file and
-// returns the opened file and its size. The caller is responsible for
-// closing and removing the file when done.
-//
-// downloadToTempZip returns an error if the request cannot be created,
-// the download fails, the server returns a non-200 status, or the
-// file cannot be written to disk.
+// downloadToTempZip streams url to a temporary file within timeout and
+// maxBytes. It requires HTTP 200 and checks both the reported length and
+// the bytes received. It returns the open file and its size in bytes.
+// The caller closes and removes the file.
 func downloadToTempZip(
 	ctx context.Context, client *http.Client, url string, timeout time.Duration, maxBytes int64,
 ) (*os.File, int64, error) {
@@ -101,13 +96,12 @@ func downloadToTempZip(
 		return nil, 0, fmt.Errorf("%w of %d bytes (Content-Length: %d)", ErrArchiveTooLarge, maxBytes, resp.ContentLength)
 	}
 
-	// Write the archive to a temporary file instead of loading it into
-	// memory. This avoids excessive memory consumption for large archives.
 	zipFile, err := os.CreateTemp("", "ReleasableAircraft-*.zip")
 	if err != nil {
 		return nil, 0, fmt.Errorf("create temporary zip: %w", err)
 	}
 
+	// Read one extra byte to distinguish an oversized response from one at the limit.
 	zipSize, err := io.Copy(zipFile, io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		removeTempFile(zipFile)
@@ -124,9 +118,9 @@ func downloadToTempZip(
 	return zipFile, zipSize, nil
 }
 
-// findZipEntry searches zipFile for an entry matching name and returns
-// the matching zip.File. It returns an error if the zip cannot be read,
-// the entry is not found, or the entry is a directory.
+// findZipEntry returns the entry with the exact name in zipFile. The
+// archive must remain open when the caller reads the entry. A missing entry
+// returns [ErrFileNotInArchive], and a directory returns [ErrFileIsADirectory].
 func findZipEntry(zipFile *os.File, zipSize int64, name string) (*zip.File, error) {
 	zipReader, err := zip.NewReader(zipFile, zipSize)
 	if err != nil {
@@ -148,7 +142,10 @@ func findZipEntry(zipFile *os.File, zipSize int64, name string) (*zip.File, erro
 
 // UpdateResult describes the newly committed snapshot and its optional log.
 type UpdateResult struct {
+	// Records is the number of FAA data rows in the resulting snapshot.
 	Records int64
+	// LogPath is the intended absolute path of the optional log. It may
+	// accompany an error when the database committed before publication failed.
 	LogPath string
 }
 
@@ -158,14 +155,17 @@ type Updater struct {
 	logger *slog.Logger
 }
 
-// NewUpdater creates an updater with the dependencies used for each refresh.
+// NewUpdater returns an updater that retains client and logger. Both must
+// be non-nil. Construct an updater before calling [Updater.Update].
 func NewUpdater(client *http.Client, logger *slog.Logger) *Updater {
 	return &Updater{client: client, logger: logger}
 }
 
-// Update downloads and installs a fresh SQLite snapshot, optionally logging
-// changes to the working directory. A log publish error after the commit
-// leaves the prepared log available to the next update of the same database.
+// Update downloads the FAA archive from url and refreshes the SQLite file
+// at destination. Identical input keeps the current snapshot. If logChanges
+// is true, Update writes a timestamped JSON Lines log in the working directory.
+// A log publication error can accompany a committed database and a populated
+// result. The next update of that database can retry publication.
 func (updater *Updater) Update(ctx context.Context, url, destination string, logChanges bool) (UpdateResult, error) {
 	started := time.Now()
 
@@ -212,6 +212,8 @@ func (updater *Updater) Update(ctx context.Context, url, destination string, log
 	return result, nil
 }
 
+// openUpdateDatabase returns a handle configured for immediate write
+// transactions and recovers any pending log. The caller closes the handle.
 func (updater *Updater) openUpdateDatabase(ctx context.Context, path string) (*sql.DB, error) {
 	database, err := sql.Open("sqlite", sqliteDSN(path, "rwc", "immediate"))
 	if err != nil {
@@ -237,12 +239,16 @@ func (updater *Updater) openUpdateDatabase(ctx context.Context, path string) (*s
 	return database, nil
 }
 
+// normalizedSnapshot describes a temporary normalized CSV and its data row count.
 type normalizedSnapshot struct {
 	file    *os.File
 	records int64
-	digest  string
+	// digest is the hex-encoded SHA-256 of the normalized CSV, including the header.
+	digest string
 }
 
+// downloadSnapshot extracts and hashes the normalized master CSV from url.
+// The returned temporary file is positioned at EOF. The caller closes and removes it.
 func (updater *Updater) downloadSnapshot(ctx context.Context, url string) (normalizedSnapshot, error) {
 	updater.logger.InfoContext(ctx, "downloading FAA registration archive")
 
@@ -276,6 +282,7 @@ func (updater *Updater) downloadSnapshot(ctx context.Context, url string) (norma
 	return normalizedSnapshot{file: source, records: records, digest: hex.EncodeToString(hash.Sum(nil))}, nil
 }
 
+// removeTempFile closes and removes a temporary file on a best-effort basis.
 func removeTempFile(file *os.File) {
 	_ = file.Close()
 	_ = os.Remove(file.Name())

@@ -9,9 +9,8 @@ import (
 	"github.com/pierow2k/faadb/internal/faafile"
 )
 
-// writeWithFormat is a generic helper that iterates over records, builds a table
-// for each, and renders them using the provided render function. It handles
-// writing the final output to the io.Writer.
+// writeWithFormat renders a separate table for each record in input order.
+// It appends a newline after each rendering and stops at the first write error.
 func writeWithFormat(
 	writer io.Writer,
 	records []faafile.Record,
@@ -21,8 +20,6 @@ func writeWithFormat(
 		table := table.NewWriter()
 		buildRecordTable(table, index+1, record)
 
-		// Render the table for the current record and write to output.
-		// We add a newline after each table to separate records visually.
 		output := render(table)
 		if _, err := fmt.Fprintln(writer, output); err != nil {
 			return fmt.Errorf("writer failed:%w", err)
@@ -32,8 +29,7 @@ func writeWithFormat(
 	return nil
 }
 
-// WriteColorTable formats and writes the records as a colorized,
-// human-readable text table. This is the default output format.
+// WriteColorTable writes a separate colorized text table for each record.
 func WriteColorTable(writer io.Writer, records []faafile.Record) error {
 	return writeWithFormat(writer, records, func(Table table.Writer) string {
 		Table.SetStyle(table.StyleColoredBright)
@@ -42,8 +38,7 @@ func WriteColorTable(writer io.Writer, records []faafile.Record) error {
 	})
 }
 
-// WriteTextTable formats and writes the records as a plain, non-colorized
-// text table. Suitable for environments that do not support ANSI color codes.
+// WriteTextTable writes a separate plain-text table for each record.
 func WriteTextTable(writer io.Writer, records []faafile.Record) error {
 	return writeWithFormat(writer, records, func(Table table.Writer) string {
 		Table.SetStyle(table.StyleDefault)
@@ -52,31 +47,31 @@ func WriteTextTable(writer io.Writer, records []faafile.Record) error {
 	})
 }
 
-// WriteCSV formats and writes the records as CSV (Comma-Separated Values).
-// Note: For structured data like this, CSV output will contain one row per field
-// per record, repeating the header for each record block.
+// WriteCSV writes one CSV table per registration. Each table repeats the
+// Field and Value headers and contains one row per displayed field.
 func WriteCSV(writer io.Writer, records []faafile.Record) error {
 	return writeWithFormat(writer, records, func(Table table.Writer) string {
 		return Table.RenderCSV()
 	})
 }
 
-// WriteTSV formats and writes the records as TSV (Tab-Separated Values).
+// WriteTSV writes one tab-separated table per registration, with a header
+// and one row per displayed field.
 func WriteTSV(writer io.Writer, records []faafile.Record) error {
 	return writeWithFormat(writer, records, func(t table.Writer) string {
 		return t.RenderTSV()
 	})
 }
 
-// WriteMarkdown formats and writes the records as a GitHub-flavored Markdown table.
+// WriteMarkdown writes one GitHub-flavored Markdown table per registration.
 func WriteMarkdown(writer io.Writer, records []faafile.Record) error {
 	return writeWithFormat(writer, records, func(Table table.Writer) string {
 		return Table.RenderMarkdown()
 	})
 }
 
-// WriteHTML formats and writes the records as an HTML table.
-// It applies the CSS class "faafile-table" for styling.
+// WriteHTML writes one HTML table per registration and escapes field values.
+// Each table has the CSS class "faafile-table".
 func WriteHTML(writer io.Writer, records []faafile.Record) error {
 	return writeWithFormat(writer, records, func(Table table.Writer) string {
 		Table.Style().HTML = table.HTMLOptions{
@@ -90,7 +85,8 @@ func WriteHTML(writer io.Writer, records []faafile.Record) error {
 	})
 }
 
-// WriteBriefResults writes a CSV header and one row per registration.
+// WriteBriefResults writes selected fields as CSV with one header and one
+// row per registration. It writes the header even when records is empty.
 func WriteBriefResults(writer io.Writer, records []faafile.Record) error {
 	output := csv.NewWriter(writer)
 

@@ -16,7 +16,8 @@ const (
 	uniqueID      = "UNIQUE ID"
 )
 
-// masterColumns lists the registration fields in the SQLite schema.
+// masterColumns defines the FAA fields in import and scan order.
+// The generated import-order ID is separate from these fields.
 var masterColumns = [...]string{
 	"N-NUMBER", "SERIAL NUMBER", "MFR MDL CODE", "ENG MFR MDL", "YEAR MFR",
 	"TYPE REGISTRANT", "NAME", "STREET", "STREET2", "CITY",
@@ -29,8 +30,11 @@ var masterColumns = [...]string{
 
 var quotedMasterColumns = `"` + strings.Join(masterColumns[:], `", "`) + `"`
 
+// errInvalidCSV reports invalid headers or column values in the FAA CSV.
 var errInvalidCSV = errors.New("invalid FAA CSV")
 
+// createMasterSQL defines a registration table with an import-order ID and
+// text fields that preserve leading zeros. The FAA unique ID must be nonblank and unique.
 func createMasterSQL(table string) string {
 	definitions := make([]string, 0, len(masterColumns)+1)
 	definitions = append(definitions, `"ID" INTEGER PRIMARY KEY AUTOINCREMENT`)
@@ -47,8 +51,9 @@ func createMasterSQL(table string) string {
 	return "CREATE TABLE " + table + " (" + strings.Join(definitions, ", ") + ")"
 }
 
-// csvColumnOrder maps SQLite's field order to the CSV positions. Some FAA
-// files have a BOM, padded headers, and a final unnamed empty field.
+// csvColumnOrder maps masterColumns to CSV positions after removing BOM and
+// surrounding whitespace. It returns the index of the optional unnamed final
+// column, or -1 if absent. It rejects duplicate or missing required headers.
 func csvColumnOrder(header []string) ([]int, int, error) {
 	positions := make(map[string]int, len(header))
 	trailing := -1
@@ -81,6 +86,8 @@ func csvColumnOrder(header []string) ([]int, int, error) {
 	return order, trailing, nil
 }
 
+// importCSV validates the source header and inserts the rows into MASTER
+// using transaction. The caller owns the transaction.
 func importCSV(ctx context.Context, transaction *sql.Tx, source io.Reader) error {
 	reader := csv.NewReader(source)
 
@@ -107,6 +114,8 @@ func importCSV(ctx context.Context, transaction *sql.Tx, source io.Reader) error
 	return insertCSVRows(ctx, statement, reader, order, trailing)
 }
 
+// insertCSVRows binds rows from reader in schema order. If trailing is
+// nonnegative, that column must be empty on every row.
 func insertCSVRows(ctx context.Context, statement *sql.Stmt, reader *csv.Reader, order []int, trailing int) error {
 	values := make([]any, len(order))
 

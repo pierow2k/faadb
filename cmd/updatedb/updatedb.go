@@ -1,4 +1,4 @@
-// Package updatedb implements the update sub-command for the faadb application.
+// Package updatedb implements the faadb update command for refreshing the local registration database.
 package updatedb
 
 import (
@@ -15,11 +15,14 @@ import (
 )
 
 const (
-	dataFileURL          = "https://registry.faa.gov/database/ReleasableAircraft.zip"
+	dataFileURL = "https://registry.faa.gov/database/ReleasableAircraft.zip"
+	// defaultDirectoryMode restricts access to new database directories to their owner on Unix.
 	defaultDirectoryMode = 0o700
 )
 
-// New constructs the update command with its own dependencies and flags.
+// New returns an update command with independent flag values. It uses
+// client for downloads and logger for progress. Both dependencies must be non-nil.
+// Running the command creates the default database directory when needed.
 func New(client *http.Client, logger *slog.Logger) *cobra.Command {
 	updater := faafile.NewUpdater(client, logger)
 

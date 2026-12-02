@@ -13,16 +13,19 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// Set temporary values for versioning. These are overwritten by linker flags
-// in the Makefile at compile time.
 var (
-	BuildDate     = "YYYY-MM-DDTHH:MM:SS-0000"
+	// BuildDate is the build timestamp shown by --version. The linker sets it for release builds.
+	BuildDate = "YYYY-MM-DDTHH:MM:SS-0000"
+	// CopyrightDate is the copyright year shown by --version. The linker sets it for release builds.
 	CopyrightDate = "2026"
-	Version       = "v0.0.0-dev"
-	License       = "Licensed under the MIT License <https://opensource.org/licenses/MIT>"
+	// Version is the release identifier shown by --version. The linker sets it for release builds.
+	Version = "v0.0.0-dev"
+	// License is the license notice shown by --version.
+	License = "Licensed under the MIT License <https://opensource.org/licenses/MIT>"
 )
 
-// New constructs the faadb command tree with its runtime dependencies.
+// New returns a fresh faadb command tree. It uses client for FAA downloads
+// and logger for command diagnostics. Both dependencies must be non-nil.
 func New(client *http.Client, logger *slog.Logger) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "faadb",
@@ -45,7 +48,8 @@ registration information in a number of different output formats.`,
 	return root
 }
 
-// Execute runs the CLI and exits with a non-zero status on error.
+// Execute runs the CLI with the default HTTP client and logger. It exits
+// with status 1 if the command fails.
 func Execute() {
 	if err := New(http.DefaultClient, slog.Default()).Execute(); err != nil {
 		os.Exit(1)

@@ -24,29 +24,43 @@ var (
 	ErrInvalidSearchCursor = errors.New("invalid search cursor for this query")
 	// ErrStaleSearchCursor reports a cursor issued for an earlier database snapshot.
 	ErrStaleSearchCursor = errors.New("database snapshot changed, restart without a cursor")
-	// ErrSearchSnapshotUnavailable reports a database created before snapshot tracking.
+	// ErrSearchSnapshotUnavailable reports a database without a usable snapshot revision.
 	ErrSearchSnapshotUnavailable = errors.New("run faadb update with a fresh --db path to enable paginated search")
 )
 
-// SearchPage contains the records returned in import order and a cursor when more match.
+// SearchPage is a bounded result from one registration snapshot.
 type SearchPage struct {
-	Records    []Record
+	// Records contains the matches in import order and is empty when none match.
+	Records []Record
+	// NextCursor is an opaque continuation token. It is empty on the last page.
 	NextCursor string
 }
 
+// searchCursor ties a continuation to the snapshot and match criteria that produced it.
 type searchCursor struct {
+	// Revision identifies the snapshot that supplied the current page.
 	Revision string `json:"revision"`
-	Term     string `json:"term"`
-	Exact    bool   `json:"exact"`
-	LastID   int64  `json:"lastId"`
+	// Term is the normalized N-number or fragment.
+	Term string `json:"term"`
+	// Exact records whether the query matched a full N-number.
+	Exact bool `json:"exact"`
+	// LastID is the import-order ID of the last record returned. Zero starts at the first record.
+	LastID int64 `json:"lastId"`
 }
 
 const (
-	searchCursorPrefix    = "v1."
+	// searchCursorPrefix identifies the continuation token format.
+	searchCursorPrefix = "v1."
+	// maxSearchCursorLength caps the encoded token size before decoding.
 	maxSearchCursorLength = 512
 )
 
-// FindByNNumberPage returns a bounded page of matches from one SQLite snapshot.
+// FindByNNumberPage returns up to limit matches from filename in import order.
+// It uses the same N-number matching rules as [FindByNNumber]. limit must
+// be between 1 and [MaxSearchPageSize], inclusive. Use an empty cursor for
+// the first page or pass the previous page's cursor with the same normalized
+// term and exactMatch value. A cursor from an older snapshot returns
+// [ErrStaleSearchCursor].
 func FindByNNumberPage(
 	ctx context.Context, filename, nNumber string, exactMatch bool, limit int, cursor string,
 ) (SearchPage, error) {
@@ -90,6 +104,8 @@ func FindByNNumberPage(
 	return querySearchPage(ctx, transaction, position, limit)
 }
 
+// searchPosition starts a lookup or decodes a continuation for the same
+// normalized term and match mode. It leaves revision validation to the lookup.
 func searchPosition(encoded, term string, exactMatch bool) (searchCursor, error) {
 	if encoded == "" {
 		return searchCursor{Term: term, Exact: exactMatch}, nil
@@ -118,6 +134,8 @@ func searchPosition(encoded, term string, exactMatch bool) (searchCursor, error)
 	return position, nil
 }
 
+// readSearchRevision reads the revision from the same transaction as the
+// lookup. It distinguishes older registration databases from query failures.
 func readSearchRevision(ctx context.Context, transaction *sql.Tx) (string, error) {
 	const query = `SELECT snapshot_revision FROM main.faadb_update_state WHERE id = 1`
 
@@ -150,11 +168,14 @@ func readSearchRevision(ctx context.Context, transaction *sql.Tx) (string, error
 	return "", ErrSearchSnapshotUnavailable
 }
 
+// querySearchPage reads matches after position.LastID and creates a cursor
+// only when another match exists.
 func querySearchPage(ctx context.Context, transaction *sql.Tx, position searchCursor, limit int) (SearchPage, error) {
 	//nolint:gosec // The predicate is chosen from two fixed SQL expressions. Search values are parameters.
 	query := selectRecords + `, m."ID" FROM ` + masterTable + " AS m WHERE " + searchPredicate(position.Exact) +
 		` AND m."ID" > ? ORDER BY m."ID" LIMIT ?`
 
+	// Fetch one extra match to tell whether the last returned row needs a cursor.
 	rows, err := transaction.QueryContext(ctx, query, position.Term, position.LastID, limit+1)
 	if err != nil {
 		return SearchPage{}, fmt.Errorf("query search page: %w", err)
