@@ -103,3 +103,5 @@ bin/*
 !bin/.gitkeep
 dist/*
 !dist/.gitkeep
+doc/*
+!doc/faadb.1.md
