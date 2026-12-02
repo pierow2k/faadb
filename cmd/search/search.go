@@ -41,7 +41,8 @@ given N-Number.`,
 		},
 	}
 
-	command.Flags().StringVar(&cfg.DBPath, "db", faafile.DefaultDatabasePath, "Path to the registration SQLite database")
+	command.Flags().StringVar(&cfg.DBPath, "db", "",
+		"SQLite database path (default: faadb/faa_reg.sqlite under your user configuration directory)")
 	command.Flags().BoolVarP(&cfg.ExactSearch, "exact", "e", false, "Search term must match exactly.")
 	command.Flags().BoolVarP(&cfg.OutputBrief, "brief", "b", false, "Output brief summary results")
 	command.Flags().BoolVarP(&cfg.OutputColorTable, "color", "c", false, "Output as color table")
@@ -85,11 +86,17 @@ func (cfg config) writeFormattedResults(writer io.Writer, records []faafile.Reco
 // run searches and writes the results in the selected format.
 func (cfg config) run(cmd *cobra.Command, arg []string, logger *slog.Logger) error {
 	ctx := cmd.Context()
-	logger.DebugContext(ctx, "set path to database", "dbPath", cfg.DBPath)
+
+	databasePath, err := faafile.ResolveDatabasePath(cfg.DBPath, cmd.Flags().Changed("db"))
+	if err != nil {
+		return fmt.Errorf("select search database: %w", err)
+	}
+
+	logger.DebugContext(ctx, "set path to database", "dbPath", databasePath)
 
 	nNumber := arg[0]
 
-	records, err := faafile.FindByNNumber(ctx, cfg.DBPath, nNumber, cfg.ExactSearch)
+	records, err := faafile.FindByNNumber(ctx, databasePath, nNumber, cfg.ExactSearch)
 	if err != nil {
 		logger.ErrorContext(ctx, "database search failed", "error", err)
 

@@ -69,11 +69,17 @@ in-flight requests to complete before terminating.`,
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 
-			return cfg.run(ctx, logger)
+			databasePath, err := faafile.ResolveDatabasePath(cfg.dbPath, cmd.Flags().Changed("db"))
+			if err != nil {
+				return fmt.Errorf("select API database: %w", err)
+			}
+
+			return cfg.run(ctx, logger, databasePath)
 		},
 	}
 
-	command.Flags().StringVar(&cfg.dbPath, "db", faafile.DefaultDatabasePath, "Path to the registration SQLite database")
+	command.Flags().StringVar(&cfg.dbPath, "db", "",
+		"SQLite database path (default: faadb/faa_reg.sqlite under your user configuration directory)")
 	command.Flags().StringVarP(&cfg.serverAddress, "address", "a", defaultServerAddress, "Server address.")
 	command.Flags().BoolVarP(&cfg.debugMode, "debug", "d", false, "Run server in debug mode.")
 	command.Flags().StringVarP(&cfg.serverPort, "port", "p", defaultServerPort, "Server port.")
@@ -86,13 +92,13 @@ in-flight requests to complete before terminating.`,
 	return command
 }
 
-func (cfg config) run(ctx context.Context, logger *slog.Logger) error {
+func (cfg config) run(ctx context.Context, logger *slog.Logger, databasePath string) error {
 	if ctx.Err() != nil {
 		return nil
 	}
 
 	// Initialize and configure the Gin engine with API endpoints.
-	router := server.New(cfg.debugMode, cfg.dbPath)
+	router := server.New(cfg.debugMode, databasePath)
 
 	if err := server.SetTrustedProxies(router, cfg.trustedProxies); err != nil {
 		logger.ErrorContext(ctx, "trusted proxy configuration failed", "error", err)

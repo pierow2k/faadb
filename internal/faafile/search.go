@@ -10,9 +10,6 @@ import (
 	"strings"
 )
 
-// DefaultDatabasePath is the registration database in the working directory.
-const DefaultDatabasePath = "faa_reg.sqlite"
-
 // ErrEmptySearchTerm reports a lookup with no N-number after normalization.
 var ErrEmptySearchTerm = errors.New("enter an N-number or a partial N-number after the optional N prefix")
 

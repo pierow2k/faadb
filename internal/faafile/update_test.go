@@ -157,17 +157,17 @@ func TestUpdateTransactionLog(t *testing.T) {
 	before := fixtureRow("00000002", "200AA")
 	deleted, removed := fullRegistrationFixture("00000003", "300AA")
 	started := time.Now()
-	first := updateFixture(t, faafile.DefaultDatabasePath, true, deleted, before, unchanged)
+	first := updateFixture(t, faafile.DatabaseFilename, true, deleted, before, unchanged)
 	finished := time.Now()
 
 	checkInitialLog(t, first.LogPath, unchanged[30], started, finished)
 
-	router := server.New(false, faafile.DefaultDatabasePath)
+	router := server.New(false, faafile.DatabaseFilename)
 	checkSearch(t, router, "200AA", true)
 
 	after := fixtureRow("00000002", "201AA")
 	added := fixtureRow("00000004", "400AA")
-	next := updateFixture(t, faafile.DefaultDatabasePath, true, unchanged, after, added)
+	next := updateFixture(t, faafile.DatabaseFilename, true, unchanged, after, added)
 	changes := readFixtureLog(t, next.LogPath)
 	checkRefreshLog(t, changes)
 
@@ -178,12 +178,12 @@ func TestUpdateTransactionLog(t *testing.T) {
 	checkSearch(t, router, "200AA", false)
 	checkSearch(t, router, "201AA", true)
 
-	repeat := updateFixture(t, faafile.DefaultDatabasePath, true, added, unchanged, after)
+	repeat := updateFixture(t, faafile.DatabaseFilename, true, added, unchanged, after)
 	if changes := readFixtureLog(t, repeat.LogPath); len(changes) != 0 {
 		t.Fatalf("identical snapshot logged %d changes", len(changes))
 	}
 
-	quiet := updateFixture(t, faafile.DefaultDatabasePath, false, unchanged, after, added)
+	quiet := updateFixture(t, faafile.DatabaseFilename, false, unchanged, after, added)
 	if quiet.LogPath != "" {
 		t.Fatalf("logging disabled but found path %q", quiet.LogPath)
 	}
@@ -198,7 +198,7 @@ func TestIdenticalUpdateKeepsSnapshotAndWritesEmptyLog(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 
-	path := filepath.Join(dir, faafile.DefaultDatabasePath)
+	path := filepath.Join(dir, faafile.DatabaseFilename)
 	first := fixtureRow("00000001", "733TA")
 	second := fixtureRow("00000002", "733TB")
 	updateFixture(t, path, false, first, second)
@@ -377,7 +377,7 @@ func TestConcurrentLoggedUpdates(t *testing.T) {
 		original = "600AA"
 	)
 
-	path := filepath.Join(dir, faafile.DefaultDatabasePath)
+	path := filepath.Join(dir, faafile.DatabaseFilename)
 	updateFixture(t, path, false, fixtureRow(recordID, original))
 
 	type completedUpdate struct {

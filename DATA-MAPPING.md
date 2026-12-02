@@ -4,8 +4,8 @@
 a comma-delimited file. It normalizes the CSV and checks its SHA-256 against
 the last committed snapshot. For changed data, it loads the CSV into a private
 SQLite database, then replaces the live `MASTER` table and snapshot metadata in
-one transaction. The default database is `./faa_reg.sqlite`. A failed import
-leaves the previous `MASTER` data in place.
+one transaction. See the [default database paths](README.md#database-location)
+by platform. A failed import leaves the previous `MASTER` data in place.
 
 ## Field mapping
 
@@ -43,12 +43,12 @@ See pages 1–8 for FAA field definitions and code values. [FAA Aircraft Registr
 | Blank or duplicate FAA ID | Check `UNIQUE ID` in the source CSV. A blank value or a repeated ID aborts the import. |
 | File size difference exceeds threshold | Compare the new normalized CSV size with `faadb_update_state.csv_bytes`, the size from the last successful import. The guard rejects a difference greater than 20% in either direction when a baseline exists. |
 
-Inspect the schema and count the imported rows. If you use `--db`, substitute
-that path for `faa_reg.sqlite`.
+Inspect the schema and count the imported rows using the absolute path printed
+by `faadb update`.
 
 ```sh
-sqlite3 -readonly faa_reg.sqlite '.schema MASTER'
-sqlite3 -readonly faa_reg.sqlite 'SELECT COUNT(*) FROM MASTER;'
+sqlite3 -readonly '/path/to/faa_reg.sqlite' '.schema MASTER'
+sqlite3 -readonly '/path/to/faa_reg.sqlite' 'SELECT COUNT(*) FROM MASTER;'
 ```
 
 When you change the field mapping, update `masterColumns`, which also defines

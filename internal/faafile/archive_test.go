@@ -56,7 +56,7 @@ func TestUpdateRejectsBadArchives(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			path := filepath.Join(t.TempDir(), faafile.DefaultDatabasePath)
+			path := filepath.Join(t.TempDir(), faafile.DatabaseFilename)
 			client := archiveBodyClient(test.body)
 
 			_, err := newTestUpdater(client).Update(t.Context(), fixtureURL, path, false)
@@ -86,7 +86,7 @@ func TestUpdateRejectsIncompatibleDatabase(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			path := filepath.Join(t.TempDir(), faafile.DefaultDatabasePath)
+			path := filepath.Join(t.TempDir(), faafile.DatabaseFilename)
 			// Table names come from the fixed test cases above.
 			fixtureExec(t, path, "CREATE TABLE "+test.table+" (note TEXT); INSERT INTO "+test.table+" VALUES ('keep this')")
 

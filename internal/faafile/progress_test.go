@@ -21,6 +21,7 @@ import (
 const (
 	progressDBPath = "progress.sqlite"
 	databaseFlag   = "--db"
+	searchCommand  = "search"
 	updateStarted  = "starting database update"
 	downloading    = "downloading FAA registration archive"
 )
@@ -54,9 +55,9 @@ func TestCommandTreesKeepSearchFlagsAndOutputSeparate(t *testing.T) {
 	var jsonOutput, textOutput bytes.Buffer
 
 	first.SetOut(&jsonOutput)
-	first.SetArgs([]string{"search", databaseFlag, firstDB, "--json", "--exact", firstNumber})
+	first.SetArgs([]string{searchCommand, databaseFlag, firstDB, "--json", "--exact", firstNumber})
 	second.SetOut(&textOutput)
-	second.SetArgs([]string{"search", databaseFlag, secondDB, "--text", "200"})
+	second.SetArgs([]string{searchCommand, databaseFlag, secondDB, "--text", "200"})
 
 	if err := first.ExecuteContext(t.Context()); err != nil {
 		t.Fatal(err)
@@ -103,19 +104,30 @@ func TestUpdateProgressMessages(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
 
+			wantPath, err := filepath.Abs(progressDBPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+
 			duringDownload, finished, err := captureCLIUpdate(t, test.withLog, test.fail)
 			if (err != nil) != test.fail {
 				t.Fatalf("unexpected command error: %v", err)
 			}
 
 			early := assertProgress(t, duringDownload, initial)
-			if early[0].Path != progressDBPath {
-				t.Errorf("start message path = %q, want %q", early[0].Path, progressDBPath)
+			if early[0].Path != wantPath {
+				t.Errorf("start message path = %q, want %q", early[0].Path, wantPath)
 			}
 
 			all := assertProgress(t, finished, test.messages)
 			if !test.fail && all[3].Records != 1 {
 				t.Errorf("load message records = %d, want 1", all[3].Records)
+			}
+
+			for _, entry := range all {
+				if entry.Message == "database updated" && entry.Path != wantPath {
+					t.Errorf("success message path = %q, want %q", entry.Path, wantPath)
+				}
 			}
 		})
 	}

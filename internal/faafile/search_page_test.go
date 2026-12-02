@@ -15,7 +15,7 @@ import (
 func TestRefreshIndexesExactSearch(t *testing.T) {
 	t.Parallel()
 
-	path := filepath.Join(t.TempDir(), faafile.DefaultDatabasePath)
+	path := filepath.Join(t.TempDir(), faafile.DatabaseFilename)
 	first := fixtureRow("00000001", "733TB")
 	second := fixtureRow("00000002", "733Tb")
 	updateFixture(t, path, false, first, second)
@@ -76,7 +76,7 @@ func assertExactSearchIndex(t *testing.T, path string) {
 func TestSearchPageSnapshotBoundary(t *testing.T) {
 	t.Parallel()
 
-	path := filepath.Join(t.TempDir(), faafile.DefaultDatabasePath)
+	path := filepath.Join(t.TempDir(), faafile.DatabaseFilename)
 	first := fixtureRow("00000001", "733TA")
 	second := fixtureRow("00000002", "733TB")
 	updateFixture(t, path, false, first, second)
@@ -117,7 +117,7 @@ func TestSearchPageLimits(t *testing.T) {
 
 	const number = "55555"
 
-	path := filepath.Join(t.TempDir(), faafile.DefaultDatabasePath)
+	path := filepath.Join(t.TempDir(), faafile.DatabaseFilename)
 	count := faafile.MaxSearchPageSize + 1
 
 	registrations := make([][]string, count)
@@ -175,7 +175,7 @@ func assertPagesInImportOrder(t *testing.T, path, number string, size, count int
 func TestSearchPageMatchesPercentAndUnderscoreLiterally(t *testing.T) {
 	t.Parallel()
 
-	path := filepath.Join(t.TempDir(), faafile.DefaultDatabasePath)
+	path := filepath.Join(t.TempDir(), faafile.DatabaseFilename)
 	updateFixture(t, path, false,
 		fixtureRow("00000001", "1%2"),
 		fixtureRow("00000002", "1_2"),

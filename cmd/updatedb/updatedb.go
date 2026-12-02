@@ -7,19 +7,23 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/pierow2k/faadb/internal/faafile"
 	"github.com/spf13/cobra"
 )
 
-const dataFileURL = "https://registry.faa.gov/database/ReleasableAircraft.zip"
+const (
+	dataFileURL          = "https://registry.faa.gov/database/ReleasableAircraft.zip"
+	defaultDirectoryMode = 0o700
+)
 
 // New constructs the update command with its own dependencies and flags.
 func New(client *http.Client, logger *slog.Logger) *cobra.Command {
 	updater := faafile.NewUpdater(client, logger)
 
-	var databasePath string
+	var overridePath string
 
 	var transactionLog bool
 
@@ -33,7 +37,21 @@ func New(client *http.Client, logger *slog.Logger) *cobra.Command {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 
+			explicit := cmd.Flags().Changed("db")
+
+			databasePath, err := faafile.ResolveDatabasePath(overridePath, explicit)
+			if err != nil {
+				return fmt.Errorf("select update database: %w", err)
+			}
+
 			logger.InfoContext(ctx, "starting database update", "path", databasePath)
+
+			if !explicit {
+				dir := filepath.Dir(databasePath)
+				if err := os.MkdirAll(dir, defaultDirectoryMode); err != nil {
+					return fmt.Errorf("create default SQLite database directory %q: %w", dir, err)
+				}
+			}
 
 			result, err := updater.Update(ctx, dataFileURL, databasePath, transactionLog)
 			if err != nil {
@@ -50,7 +68,8 @@ func New(client *http.Client, logger *slog.Logger) *cobra.Command {
 		},
 	}
 
-	command.Flags().StringVar(&databasePath, "db", faafile.DefaultDatabasePath, "Path to the registration database")
+	command.Flags().StringVar(&overridePath, "db", "",
+		"SQLite database path (default: faadb/faa_reg.sqlite under your user configuration directory)")
 	command.Flags().BoolVar(&transactionLog, "transaction-log", false, "Write changes to a timestamped JSON Lines file")
 
 	return command

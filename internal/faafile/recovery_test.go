@@ -274,7 +274,7 @@ func recoveryUpdater() *Updater {
 func recoveryFixture(t *testing.T) (*sql.DB, string) {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), DefaultDatabasePath)
+	path := filepath.Join(t.TempDir(), DatabaseFilename)
 
 	database, err := sql.Open("sqlite", sqliteDSN(path, "rwc", "immediate"))
 	if err != nil {
