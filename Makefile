@@ -289,6 +289,7 @@ show-version: # @HELP Shows the application version
 .PHONY: source
 source: # @HELP Archives tracked files outside site/
 	$(info ${MESSAGE_PREFIX} Creating source archive ${DIST_DIR}/${MODULE}_${VERSION}.tar.gz)
+	mkdir -p ${DIST_DIR}
 	$(info ${MESSAGE_PREFIX} Archive contains the following files:)
 	@git ls-files -z | grep -vz '^site/' | \
 		tar --null -T - -zcvf ${DIST_DIR}/${MODULE}_${VERSION}.tar.gz
