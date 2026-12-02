@@ -41,6 +41,7 @@ Use `faadb update` to download and import the latest FAA registrations.
   - [Update the local database](#update-the-local-database)
   - [Run the API server](#run-the-api-server)
     - [Swagger documentation](#swagger-documentation)
+    - [Run with Docker](#run-with-docker)
     - [Run with Docker Compose](#run-with-docker-compose)
     - [Server options](#server-options)
     - [Server examples](#server-examples)
@@ -269,34 +270,70 @@ to browse the API endpoints, query parameters, and responses. The server also
 provides the [Swagger JSON specification](http://127.0.0.1:8080/swagger/doc.json).
 If you use a different address or port, substitute it in both URLs.
 
-#### Run with Docker Compose
+#### Run with Docker
 
-Docker Compose is optional. You can also run `faadb server` directly as shown
-above.
-
-From the repository root, create the database on the host and start the API.
-Compose mounts `./data` read-only inside the container.
+Start the API with the FAA database bundled in the image. Docker pulls the
+latest successful build from GitHub Container Registry.
 
 ```bash
-mkdir -p ./data
-faadb update --db ./data/faa_reg.sqlite
-docker compose up --build -d
+docker run --rm --pull always -p 127.0.0.1:8080:8080 ghcr.io/pierow2k/faadb:latest
 ```
 
-Query the API on the host.
+From a second terminal, look up a registration.
 
 ```bash
 curl 'http://127.0.0.1:8080/search?term=N1776X&exact=true'
 ```
 
-To use host port `8081`, replace the active port mapping with the commented
-one in [compose.yaml](compose.yaml) and use `8081` in your requests. The server
-still listens on port `8080` inside the container.
+The image supports Linux amd64 and arm64. The nightly build packages the latest
+published app release and a fresh FAA import. `databaseUpdatedDate` in the API
+response gives the UTC import date. Use a dated
+`snapshot-YYYY-MM-DD-<run-id>-<attempt>` tag or an image digest to pin the results
+to a specific snapshot.
+
+#### Run with Docker Compose
+
+From the repository root, start the API with the bundled database. Run the same
+command again to pull a newer snapshot and recreate the service when the image
+changes.
+
+```bash
+docker compose up -d --pull always
+```
+
+Set `FAADB_IMAGE` to a pinned image reference to keep using the same snapshot.
+To use host port `8081`, replace the active port mapping with the commented one
+in [compose.yaml](compose.yaml) and use `8081` in your requests.
+
+To serve your own database, put `faa_reg.sqlite` in `./data` and save this example
+as `compose.local.yaml` alongside `compose.yaml`. The read-only bind mount
+replaces the bundled database for that container.
+
+```yaml
+services:
+  faadb:
+    volumes:
+      - type: bind
+        source: ./data
+        target: /data
+        read_only: true
+        bind:
+          create_host_path: false
+```
+
+```bash
+docker compose -f compose.yaml -f compose.local.yaml up -d --pull always
+```
+
+To build from the current source checkout and run that image locally, use
+`FAADB_IMAGE` with `--pull never`.
+
+```bash
+docker build -t faadb:local .
+FAADB_IMAGE=faadb:local docker compose up -d --pull never
+```
 
 Stop the service with `docker compose down`.
-
-The image uses the same version metadata and linker settings as the release
-build.
 
 #### Server options
 
