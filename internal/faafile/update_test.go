@@ -148,7 +148,6 @@ func readFixtureLog(t *testing.T, path string) []loggedChange {
 	}
 }
 
-//nolint:paralleltest // The working directory is process-wide.
 func TestUpdateTransactionLog(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -193,7 +192,6 @@ func TestUpdateTransactionLog(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // Transaction logs use the process working directory.
 func TestIdenticalUpdateKeepsSnapshotAndWritesEmptyLog(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -367,7 +365,6 @@ func TestUpdateRejectsInvalidSnapshot(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // The working directory is process-wide.
 func TestConcurrentLoggedUpdates(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)

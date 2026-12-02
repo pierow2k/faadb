@@ -148,6 +148,7 @@ func (cfg config) run(ctx context.Context, logger *slog.Logger, databasePath str
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gracefulShutdownTimeout)
 	defer cancel()
 
+	//nolint:errcheck
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		_ = srv.Close()
 

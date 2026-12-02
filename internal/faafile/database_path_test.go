@@ -18,7 +18,6 @@ import (
 	"github.com/pierow2k/faadb/internal/faafile"
 )
 
-//nolint:paralleltest // The config directory environment and working directory are process-wide.
 func TestDefaultDatabaseCLI(t *testing.T) {
 	t.Chdir(t.TempDir())
 
@@ -47,7 +46,6 @@ func TestDefaultDatabaseCLI(t *testing.T) {
 	assertCLISearch(t, nil, number)
 }
 
-//nolint:paralleltest // The config directory environment and working directory are process-wide.
 func TestDatabaseOverridesWithoutConfigDirectory(t *testing.T) {
 	t.Chdir(t.TempDir())
 	setTestConfigHome(t, "")

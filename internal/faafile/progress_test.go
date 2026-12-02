@@ -76,7 +76,6 @@ func TestCommandTreesKeepSearchFlagsAndOutputSeparate(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // Transaction logs use the process working directory.
 func TestUpdateProgressMessages(t *testing.T) {
 	initial := []string{updateStarted, downloading}
 	loaded := append(slices.Clone(initial),
