@@ -104,6 +104,12 @@ definitions:
     type: object
   server.searchResponse:
     properties:
+      databaseUpdatedDate:
+        description: DatabaseUpdatedDate is the UTC date of the last committed refresh,
+          or null if unknown.
+        format: date
+        type: string
+        x-nullable: true
       nextCursor:
         description: NextCursor is present when there are more matches.
         type: string
@@ -113,6 +119,7 @@ definitions:
           $ref: '#/definitions/results.JSONRecord'
         type: array
     required:
+    - databaseUpdatedDate
     - records
     type: object
 host: localhost:8080

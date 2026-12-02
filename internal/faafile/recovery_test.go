@@ -54,6 +54,8 @@ func TestInstallFailureRollsBackSnapshotAndPreparedLog(t *testing.T) {
 	database, path := recoveryFixture(t)
 	updater := recoveryUpdater()
 	ctx := t.Context()
+	before := storedSnapshotMetadata(t, database).updatedAt
+
 	// Reserve the name on another table so installation fails after replacing MASTER.
 	if _, err := database.ExecContext(ctx, `
 		DROP INDEX master_n_number_nocase;
@@ -82,6 +84,10 @@ func TestInstallFailureRollsBackSnapshotAndPreparedLog(t *testing.T) {
 
 	if digest != initial.digest || pending != "" {
 		t.Errorf("update metadata was changed on rollback: digest %q, pending log %q", digest, pending)
+	}
+
+	if after := storedSnapshotMetadata(t, database).updatedAt; after != before {
+		t.Errorf("rollback changed the update timestamp from %q to %q", before, after)
 	}
 
 	if entries, err := os.ReadDir(logDir); err != nil || len(entries) != 0 {
@@ -135,24 +141,62 @@ func TestRecoverCommittedLog(t *testing.T) {
 	}
 }
 
-func TestLogPublicationPreservesSearchRevision(t *testing.T) {
+type snapshotMetadata struct {
+	revision  string
+	updatedAt string
+}
+
+func storedSnapshotMetadata(t *testing.T, database *sql.DB) snapshotMetadata {
+	t.Helper()
+
+	var metadata snapshotMetadata
+	if err := database.QueryRowContext(t.Context(), `
+		SELECT snapshot_revision, last_updated_at FROM faadb_update_state WHERE id = 1
+	`).Scan(&metadata.revision, &metadata.updatedAt); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := time.Parse(time.RFC3339Nano, metadata.updatedAt); err != nil ||
+		!strings.HasSuffix(metadata.updatedAt, "Z") {
+		t.Fatalf("stored update timestamp %q is not RFC 3339 UTC", metadata.updatedAt)
+	}
+
+	return metadata
+}
+
+func TestLogPublicationPreservesSnapshotMetadata(t *testing.T) {
 	t.Parallel()
 
 	database, path := recoveryFixture(t)
 	updater := recoveryUpdater()
 	ctx := t.Context()
-	source := snapshotFixture(t, replacementNumber)
+	before := storedSnapshotMetadata(t, database)
 
-	prepared, err := updater.refreshDatabase(ctx, database, source, filepath.Dir(path), time.Now())
+	prepared, err := updater.refreshDatabase(
+		ctx, database, snapshotFixture(t, replacementNumber), filepath.Dir(path), time.Now(),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	const revisionQuery = `SELECT snapshot_revision FROM faadb_update_state WHERE id = 1`
+	committed := storedSnapshotMetadata(t, database)
+	if committed.updatedAt == before.updatedAt || committed.revision == before.revision {
+		t.Fatalf("refresh did not advance timestamp and revision: before %+v, after %+v", before, committed)
+	}
 
-	var before, after string
+	if err := os.Mkdir(prepared.finalPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
 
-	if err := database.QueryRowContext(ctx, revisionQuery).Scan(&before); err != nil {
+	if err := updater.finishPendingLog(ctx, database, prepared); err == nil {
+		t.Fatal("publication unexpectedly succeeded despite the conflicting directory")
+	}
+
+	if after := storedSnapshotMetadata(t, database); after != committed {
+		t.Errorf("failed log publication changed the snapshot metadata from %+v to %+v", committed, after)
+	}
+
+	if err := os.Remove(prepared.finalPath); err != nil {
 		t.Fatal(err)
 	}
 
@@ -160,12 +204,8 @@ func TestLogPublicationPreservesSearchRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := database.QueryRowContext(ctx, revisionQuery).Scan(&after); err != nil {
-		t.Fatal(err)
-	}
-
-	if before == "" || before != after {
-		t.Errorf("log publication changed the search revision from %q to %q", before, after)
+	if after := storedSnapshotMetadata(t, database); after != committed {
+		t.Errorf("log recovery changed the snapshot metadata from %+v to %+v", committed, after)
 	}
 }
 

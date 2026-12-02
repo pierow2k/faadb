@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pierow2k/faadb/internal/faafile"
 )
@@ -28,6 +29,43 @@ func TestRefreshIndexesExactSearch(t *testing.T) {
 
 	if len(matches) != 2 || matches[0].UniqueID != first[30] || matches[1].UniqueID != second[30] {
 		t.Errorf("mixed-case exact search returned %+v, want both records in import order", matches)
+	}
+}
+
+func TestUpdateTimestampOnExistingDatabase(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), faafile.DatabaseFilename)
+	first := fixtureRow("00000001", "733TA")
+	second := fixtureRow("00000002", "733TB")
+
+	started := time.Now()
+
+	updateFixture(t, path, false, first, second)
+	firstPage := lookupPage(t, path, "733T", false, 1, "")
+
+	if firstPage.UpdatedAt.Before(started) || firstPage.UpdatedAt.After(time.Now()) {
+		t.Fatalf("first import update timestamp = %v, want a time during the update", firstPage.UpdatedAt)
+	}
+
+	fixtureExec(t, path, `ALTER TABLE faadb_update_state DROP COLUMN last_updated_at`)
+
+	legacyPage := lookupPage(t, path, "733T", false, 1, "")
+	if !legacyPage.UpdatedAt.IsZero() || legacyPage.NextCursor != firstPage.NextCursor {
+		t.Fatalf("legacy page = %+v, want an unknown update timestamp and the original cursor", legacyPage)
+	}
+
+	started = time.Now()
+
+	updateFixture(t, path, false, first, second)
+	last := lookupPage(t, path, "733T", false, 1, legacyPage.NextCursor)
+
+	if last.UpdatedAt.Before(started) || last.UpdatedAt.After(time.Now()) {
+		t.Errorf("identical refresh update timestamp = %v, want a time during the update", last.UpdatedAt)
+	}
+
+	if !slices.Equal(pageNumbers(last), []string{second[0]}) || last.NextCursor != "" {
+		t.Errorf("cursor from before the migration returned %+v, want the second registration", last)
 	}
 }
 

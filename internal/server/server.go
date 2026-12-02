@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/pierow2k/faadb/internal/faafile"
@@ -83,6 +84,8 @@ type searchResponse struct {
 	Records []results.JSONRecord `binding:"required" json:"records"`
 	// NextCursor is present when there are more matches.
 	NextCursor string `json:"nextCursor,omitempty"`
+	// DatabaseUpdatedDate is the UTC date of the last committed refresh, or null if unknown.
+	DatabaseUpdatedDate *string `binding:"required" extensions:"x-nullable" format:"date" json:"databaseUpdatedDate"`
 }
 
 // searchHandler validates the request and writes one page of matches as JSON.
@@ -125,6 +128,11 @@ func searchHandler(ctx *gin.Context, dbPath string) {
 	}
 
 	searchResult := searchResponse{Records: results.ToJSONRecords(page.Records), NextCursor: page.NextCursor}
+	if !page.UpdatedAt.IsZero() {
+		date := page.UpdatedAt.UTC().Format(time.DateOnly)
+		searchResult.DatabaseUpdatedDate = &date
+	}
+
 	if req.PrettyPrint {
 		ctx.IndentedJSON(http.StatusOK, searchResult)
 	} else {

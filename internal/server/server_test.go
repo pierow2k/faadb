@@ -20,11 +20,13 @@ const (
 	aircraftSearchPath = "/search"
 	sampleNumber       = "123AB"
 	firstSampleNumber  = "3123C"
+	fixtureUpdatedDate = "2026-12-02"
 )
 
 type searchPageResponse struct {
-	Records    []results.JSONRecord `json:"records"`
-	NextCursor string               `json:"nextCursor"`
+	Records             []results.JSONRecord `json:"records"`
+	NextCursor          string               `json:"nextCursor"`
+	DatabaseUpdatedDate *string              `json:"databaseUpdatedDate"`
 }
 
 func TestSearchResponses(t *testing.T) {
@@ -58,6 +60,7 @@ func TestSearchResponses(t *testing.T) {
 			var payload searchPageResponse
 			decodeResponse(t, response, http.StatusOK, &payload)
 			checkSearchRecords(t, payload.Records, test.want)
+			checkDatabaseUpdatedDate(t, payload.DatabaseUpdatedDate)
 
 			if strings.Contains(response.Body.String(), `"nextCursor"`) {
 				t.Error("unexpected cursor on final page")
@@ -67,6 +70,18 @@ func TestSearchResponses(t *testing.T) {
 				t.Errorf("pretty output = %v, want %v", formatted, test.pretty)
 			}
 		})
+	}
+}
+
+func checkDatabaseUpdatedDate(t *testing.T, got *string) {
+	t.Helper()
+
+	if got == nil {
+		t.Fatal("databaseUpdatedDate is null, want a recorded UTC date")
+	}
+
+	if *got != fixtureUpdatedDate {
+		t.Errorf("databaseUpdatedDate = %q, want %q", *got, fixtureUpdatedDate)
 	}
 }
 
@@ -140,6 +155,7 @@ func TestSearchPagination(t *testing.T) {
 	var first searchPageResponse
 	decodeResponse(t, request(t, router, firstPath), http.StatusOK, &first)
 	checkSearchRecords(t, first.Records, []string{firstSampleNumber})
+	checkDatabaseUpdatedDate(t, first.DatabaseUpdatedDate)
 
 	if first.NextCursor == "" {
 		t.Fatal("first page did not return a cursor")
@@ -152,6 +168,7 @@ func TestSearchPagination(t *testing.T) {
 	var last searchPageResponse
 	decodeResponse(t, response, http.StatusOK, &last)
 	checkSearchRecords(t, last.Records, []string{sampleNumber})
+	checkDatabaseUpdatedDate(t, last.DatabaseUpdatedDate)
 
 	if strings.Contains(response.Body.String(), `"nextCursor"`) {
 		t.Error("final page returned a cursor")
@@ -178,6 +195,35 @@ func TestSearchPagination(t *testing.T) {
 	var restarted searchPageResponse
 	decodeResponse(t, request(t, router, firstPath), http.StatusOK, &restarted)
 	checkSearchRecords(t, restarted.Records, []string{firstSampleNumber})
+}
+
+func TestSearchWithUnknownUpdateDate(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]string{
+		"missing column": `ALTER TABLE faadb_update_state DROP COLUMN last_updated_at`,
+		"null timestamp": `UPDATE faadb_update_state SET last_updated_at = NULL`,
+	}
+	for name, query := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			path, database := registrationDatabase(t)
+			if _, err := database.ExecContext(t.Context(), query); err != nil {
+				t.Fatal(err)
+			}
+
+			router := server.New(true, path)
+			response := request(t, router, aircraftSearchPath+"?term=N123AB&exact=true")
+
+			var responseBody map[string]json.RawMessage
+			decodeResponse(t, response, http.StatusOK, &responseBody)
+
+			if got := string(responseBody["databaseUpdatedDate"]); got != "null" {
+				t.Errorf("databaseUpdatedDate = %q, want explicit null", got)
+			}
+		})
+	}
 }
 
 func TestSearchRequiresUpdatedDatabase(t *testing.T) {
@@ -314,8 +360,8 @@ CREATE TABLE MASTER (
 	}
 
 	const revision = `
-CREATE TABLE faadb_update_state (id INTEGER PRIMARY KEY, snapshot_revision TEXT);
-INSERT INTO faadb_update_state VALUES (1, 'fixture');`
+CREATE TABLE faadb_update_state (id INTEGER PRIMARY KEY, snapshot_revision TEXT, last_updated_at TEXT);
+INSERT INTO faadb_update_state VALUES (1, 'fixture', '2026-12-01T23:30:00-02:00');`
 	if _, err := database.ExecContext(t.Context(), revision); err != nil {
 		t.Fatal(err)
 	}

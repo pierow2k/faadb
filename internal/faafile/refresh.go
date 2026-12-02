@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS main.faadb_update_state (
     pending_path TEXT NOT NULL,
     final_path TEXT NOT NULL,
     log_sha256 TEXT NOT NULL,
-    snapshot_revision TEXT NOT NULL
+    snapshot_revision TEXT NOT NULL,
+    last_updated_at TEXT
 )`
 
 var (
@@ -341,8 +342,8 @@ func (updater *Updater) refreshBase(
 	return state, exists, err
 }
 
-// commitSnapshot commits the replacement and its metadata together. An
-// unchanged snapshot retains its revision and records only a new log if requested.
+// commitSnapshot records the refresh time in the same transaction as the
+// snapshot and its metadata. An unchanged snapshot retains its revision.
 func (updater *Updater) commitSnapshot(
 	ctx context.Context, transaction *sql.Tx, previous, proposed updateState, prepared pendingLog, unchanged bool,
 ) error {
@@ -361,6 +362,10 @@ func (updater *Updater) commitSnapshot(
 		if err := writeUpdateState(ctx, transaction, previous); err != nil {
 			return err
 		}
+	}
+
+	if err := recordUpdateTimestamp(ctx, transaction); err != nil {
+		return err
 	}
 
 	return commitRefresh(transaction)

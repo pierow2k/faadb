@@ -2,15 +2,20 @@
 package search
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
 	"strconv"
+	"time"
 
 	"github.com/pierow2k/faadb/internal/faafile"
 	"github.com/pierow2k/faadb/internal/results"
 	"github.com/spf13/cobra"
 )
+
+// staleDataAge is the elapsed time after which a refresh is recommended.
+const staleDataAge = 90 * 24 * time.Hour
 
 // config stores the database selection, match mode, and output flags for one search command.
 type config struct {
@@ -91,7 +96,9 @@ func (cfg config) writeFormattedResults(writer io.Writer, records []faafile.Reco
 func (cfg config) run(cmd *cobra.Command, arg []string, logger *slog.Logger) error {
 	ctx := cmd.Context()
 
-	databasePath, err := faafile.ResolveDatabasePath(cfg.DBPath, cmd.Flags().Changed("db"))
+	explicit := cmd.Flags().Changed("db")
+
+	databasePath, err := faafile.ResolveDatabasePath(cfg.DBPath, explicit)
 	if err != nil {
 		return fmt.Errorf("select search database: %w", err)
 	}
@@ -100,13 +107,21 @@ func (cfg config) run(cmd *cobra.Command, arg []string, logger *slog.Logger) err
 
 	nNumber := arg[0]
 
-	records, err := faafile.FindByNNumber(ctx, databasePath, nNumber, cfg.ExactSearch)
+	result, err := faafile.FindByNNumberWithMetadata(ctx, databasePath, nNumber, cfg.ExactSearch)
 	if err != nil {
 		logger.ErrorContext(ctx, "database search failed", "error", err)
 
 		return fmt.Errorf("search failed: %w", err)
 	}
 
+	var override string
+	if explicit {
+		override = databasePath
+	}
+
+	logDataFreshness(ctx, logger, result.UpdatedAt, time.Now(), override)
+
+	records := result.Records
 	if len(records) == 0 {
 		logger.InfoContext(ctx, "No matching records found", "N-Number", nNumber)
 
@@ -116,4 +131,25 @@ func (cfg config) run(cmd *cobra.Command, arg []string, logger *slog.Logger) err
 	logger.InfoContext(ctx, "found "+strconv.Itoa(len(records))+" matching record(s)")
 
 	return cfg.writeFormattedResults(cmd.OutOrStdout(), records)
+}
+
+// logDataFreshness reports the snapshot date and recommends an update when needed.
+func logDataFreshness(ctx context.Context, logger *slog.Logger, updatedAt, now time.Time, override string) {
+	hint := "Run faadb update to refresh it."
+	if override != "" {
+		hint = "Run faadb update with the same --db path."
+		logger = logger.With("path", override)
+	}
+
+	if updatedAt.IsZero() {
+		logger.InfoContext(ctx, "FAA data update date is unknown. "+hint)
+
+		return
+	}
+
+	logger.InfoContext(ctx, "using FAA data from "+updatedAt.UTC().Format(time.DateOnly))
+
+	if now.After(updatedAt.Add(staleDataAge)) {
+		logger.WarnContext(ctx, "FAA data is more than 90 days old. "+hint)
+	}
 }

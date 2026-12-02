@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // ErrEmptySearchTerm reports a lookup with no N-number after normalization.
@@ -110,23 +111,49 @@ func normalizeNNumber(nNumber string) (string, error) {
 // is false, the term is a literal substring. It returns a nil slice when
 // there are no matches and [ErrEmptySearchTerm] for an empty normalized term.
 func FindByNNumber(ctx context.Context, filename, nNumber string, exactMatch bool) ([]Record, error) {
+	result, err := FindByNNumberWithMetadata(ctx, filename, nNumber, exactMatch)
+
+	return result.Records, err
+}
+
+// SearchResult contains the matches and refresh time from one database snapshot.
+type SearchResult struct {
+	// Records contains the matches in import order.
+	Records []Record
+	// UpdatedAt is the last committed refresh time. A zero value means it is unknown.
+	UpdatedAt time.Time
+}
+
+// FindByNNumberWithMetadata reads matches and update metadata in one read-only transaction.
+func FindByNNumberWithMetadata(ctx context.Context, filename, nNumber string, exactMatch bool) (SearchResult, error) {
 	term, err := normalizeNNumber(nNumber)
 	if err != nil {
-		return nil, err
+		return SearchResult{}, err
 	}
 
 	database, err := openSearchDatabase(filename)
 	if err != nil {
-		return nil, err
+		return SearchResult{}, err
 	}
 	defer func() { _ = database.Close() }()
+
+	transaction, err := database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return SearchResult{}, fmt.Errorf("open search snapshot in %q: %w", filename, err)
+	}
+	defer func() { _ = transaction.Rollback() }()
+
+	updatedAt, err := readUpdateTimestamp(ctx, transaction)
+	if err != nil {
+		return SearchResult{}, fmt.Errorf("read search snapshot in %q: %w", filename, err)
+	}
 
 	//nolint:gosec // The predicate is chosen from two fixed SQL expressions. The search term is a parameter.
 	query := selectRecords + "FROM " + masterTable + " AS m WHERE " + searchPredicate(exactMatch) + ` ORDER BY m."ID"`
 
-	rows, err := database.QueryContext(ctx, query, term)
+	rows, err := transaction.QueryContext(ctx, query, term)
 	if err != nil {
-		return nil, fmt.Errorf("querying SQLite database %q: %w", filename, err)
+		return SearchResult{}, fmt.Errorf("querying SQLite database %q: %w", filename, err)
 	}
 
 	defer func() { _ = rows.Close() }()
@@ -136,17 +163,17 @@ func FindByNNumber(ctx context.Context, filename, nNumber string, exactMatch boo
 	for rows.Next() {
 		record, err := scanRecord(rows, nil)
 		if err != nil {
-			return nil, fmt.Errorf("reading registrations from SQLite database %q: %w", filename, err)
+			return SearchResult{}, fmt.Errorf("reading registrations from SQLite database %q: %w", filename, err)
 		}
 
 		matches = append(matches, record)
 	}
 
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("reading registrations from SQLite database %q: %w", filename, err)
+		return SearchResult{}, fmt.Errorf("reading registrations from SQLite database %q: %w", filename, err)
 	}
 
-	return matches, nil
+	return SearchResult{Records: matches, UpdatedAt: updatedAt}, nil
 }
 
 // openSearchDatabase returns a read-only SQLite handle for filename. The

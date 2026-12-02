@@ -263,9 +263,16 @@
         "server.searchResponse": {
             "type": "object",
             "required": [
+                "databaseUpdatedDate",
                 "records"
             ],
             "properties": {
+                "databaseUpdatedDate": {
+                    "description": "DatabaseUpdatedDate is the UTC date of the last committed refresh, or null if unknown.",
+                    "type": "string",
+                    "format": "date",
+                    "x-nullable": true
+                },
                 "nextCursor": {
                     "description": "NextCursor is present when there are more matches.",
                     "type": "string"

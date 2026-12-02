@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 const (
@@ -34,6 +35,8 @@ type SearchPage struct {
 	Records []Record
 	// NextCursor is an opaque continuation token. It is empty on the last page.
 	NextCursor string
+	// UpdatedAt is the last committed refresh time. A zero value means it is unknown.
+	UpdatedAt time.Time
 }
 
 // searchCursor ties a continuation to the snapshot and match criteria that produced it.
@@ -171,6 +174,11 @@ func readSearchRevision(ctx context.Context, transaction *sql.Tx) (string, error
 // querySearchPage reads matches after position.LastID and creates a cursor
 // only when another match exists.
 func querySearchPage(ctx context.Context, transaction *sql.Tx, position searchCursor, limit int) (SearchPage, error) {
+	updatedAt, err := readUpdateTimestamp(ctx, transaction)
+	if err != nil {
+		return SearchPage{}, err
+	}
+
 	//nolint:gosec // The predicate is chosen from two fixed SQL expressions. Search values are parameters.
 	query := selectRecords + `, m."ID" FROM ` + masterTable + " AS m WHERE " + searchPredicate(position.Exact) +
 		` AND m."ID" > ? ORDER BY m."ID" LIMIT ?`
@@ -182,7 +190,7 @@ func querySearchPage(ctx context.Context, transaction *sql.Tx, position searchCu
 	}
 	defer func() { _ = rows.Close() }()
 
-	page := SearchPage{Records: make([]Record, 0, limit)}
+	page := SearchPage{Records: make([]Record, 0, limit), UpdatedAt: updatedAt}
 	for rows.Next() {
 		if len(page.Records) == limit {
 			encoded, err := json.Marshal(position)
