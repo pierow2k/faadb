@@ -12,8 +12,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// Config holds the application configuration populated from command-line flags.
-type Config struct {
+// config holds the application configuration populated from command-line flags.
+type config struct {
 	DBPath           string // Path to the registration SQLite database.
 	ExactSearch      bool   // Search for exact match.
 	OutputBrief      bool   // Output brief summary results.
@@ -24,38 +24,40 @@ type Config struct {
 	OutputTextTable  bool   // Output as ASCII table.
 }
 
-// cfg is the global configuration instance for the application.
-var cfg Config
+// New constructs the search command with its own flags.
+func New(logger *slog.Logger) *cobra.Command {
+	var cfg config
 
-// SearchCmd is the search sub-command for the faadb application.
-var SearchCmd = &cobra.Command{
-	Use:   "search <N-number>",
-	Short: "Lookup aircraft registration by N-Number",
-	Long: `The search command retrieves aircraft registration information for a
+	command := &cobra.Command{
+		Use:   "search <N-number>",
+		Short: "Lookup aircraft registration by N-Number",
+		Long: `The search command retrieves aircraft registration information for a
 given N-Number.`,
-	Example: `  faadb search 733T  # All records containing 733T
+		Example: `  faadb search 733T  # All records containing 733T
   faadb search --exact N1776X # Exact match`,
-	Args: cobra.ExactArgs(1),
-	RunE: runFunction,
-}
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return cfg.run(cmd, args, logger)
+		},
+	}
 
-// init registers command-line flags for the command.
-func init() {
-	SearchCmd.Flags().StringVar(&cfg.DBPath, "db", faafile.DefaultDatabasePath, "Path to the registration SQLite database")
-	SearchCmd.Flags().BoolVarP(&cfg.ExactSearch, "exact", "e", false, "Search term must match exactly.")
-	SearchCmd.Flags().BoolVarP(&cfg.OutputBrief, "brief", "b", false, "Output brief summary results")
-	SearchCmd.Flags().BoolVarP(&cfg.OutputColorTable, "color", "c", false, "Output as color table")
-	SearchCmd.Flags().BoolVarP(&cfg.OutputHTML, "html", "x", false, "Output as HTML")
-	SearchCmd.Flags().BoolVarP(&cfg.OutputJSON, "json", "j", false, "Output as JSON")
-	SearchCmd.Flags().BoolVarP(&cfg.OutputMarkdown, "markdown", "m", false, "Output as Markdown table.")
-	SearchCmd.Flags().BoolVarP(&cfg.OutputTextTable, "text", "t", false, "Output as ASCII text table.")
-	SearchCmd.MarkFlagsMutuallyExclusive(
+	command.Flags().StringVar(&cfg.DBPath, "db", faafile.DefaultDatabasePath, "Path to the registration SQLite database")
+	command.Flags().BoolVarP(&cfg.ExactSearch, "exact", "e", false, "Search term must match exactly.")
+	command.Flags().BoolVarP(&cfg.OutputBrief, "brief", "b", false, "Output brief summary results")
+	command.Flags().BoolVarP(&cfg.OutputColorTable, "color", "c", false, "Output as color table")
+	command.Flags().BoolVarP(&cfg.OutputHTML, "html", "x", false, "Output as HTML")
+	command.Flags().BoolVarP(&cfg.OutputJSON, "json", "j", false, "Output as JSON")
+	command.Flags().BoolVarP(&cfg.OutputMarkdown, "markdown", "m", false, "Output as Markdown table.")
+	command.Flags().BoolVarP(&cfg.OutputTextTable, "text", "t", false, "Output as ASCII text table.")
+	command.MarkFlagsMutuallyExclusive(
 		"brief", "color", "html", "json", "markdown", "text",
 	)
+
+	return command
 }
 
 // writeFormattedResults writes results in the selected output format.
-func writeFormattedResults(writer io.Writer, records []faafile.Record) error {
+func (cfg config) writeFormattedResults(writer io.Writer, records []faafile.Record) error {
 	write := func(err error, format string) error {
 		if err != nil {
 			return fmt.Errorf("%s write failed: %w", format, err)
@@ -80,26 +82,27 @@ func writeFormattedResults(writer io.Writer, records []faafile.Record) error {
 	}
 }
 
-// runFunction is the function that is executed when the root command is called.
-func runFunction(cmd *cobra.Command, arg []string) error {
-	slog.Debug("set path to database", "dbPath", cfg.DBPath)
+// run searches and writes the results in the selected format.
+func (cfg config) run(cmd *cobra.Command, arg []string, logger *slog.Logger) error {
+	ctx := cmd.Context()
+	logger.DebugContext(ctx, "set path to database", "dbPath", cfg.DBPath)
 
 	nNumber := arg[0]
 
-	records, err := faafile.FindByNNumber(cmd.Context(), cfg.DBPath, nNumber, cfg.ExactSearch)
+	records, err := faafile.FindByNNumber(ctx, cfg.DBPath, nNumber, cfg.ExactSearch)
 	if err != nil {
-		slog.Error("database search failed", "error", err)
+		logger.ErrorContext(ctx, "database search failed", "error", err)
 
 		return fmt.Errorf("search failed: %w", err)
 	}
 
 	if len(records) == 0 {
-		slog.Info("No matching records found", "N-Number", nNumber)
+		logger.InfoContext(ctx, "No matching records found", "N-Number", nNumber)
 
 		return nil
 	}
 
-	slog.Info("found " + strconv.Itoa(len(records)) + " matching record(s)")
+	logger.InfoContext(ctx, "found "+strconv.Itoa(len(records))+" matching record(s)")
 
-	return writeFormattedResults(cmd.OutOrStdout(), records)
+	return cfg.writeFormattedResults(cmd.OutOrStdout(), records)
 }

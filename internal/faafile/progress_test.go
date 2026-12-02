@@ -8,17 +8,19 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/pierow2k/faadb/cmd/updatedb"
+	"github.com/pierow2k/faadb/cmd"
 )
 
 const (
 	progressDBPath = "progress.sqlite"
+	databaseFlag   = "--db"
 	updateStarted  = "starting database update"
 	downloading    = "downloading FAA registration archive"
 )
@@ -30,7 +32,50 @@ type progressMessage struct {
 	Records int64  `json:"aircraft records"` //nolint:tagliatelle // Matches the existing log field name.
 }
 
-//nolint:paralleltest // The CLI fixture replaces the process logger, HTTP client, and working directory.
+func TestCommandTreesKeepSearchFlagsAndOutputSeparate(t *testing.T) {
+	t.Parallel()
+
+	const (
+		firstNumber  = "100AA"
+		secondNumber = "200AA"
+	)
+
+	dir := t.TempDir()
+	firstDB := filepath.Join(dir, "first.sqlite")
+	secondDB := filepath.Join(dir, "second.sqlite")
+
+	updateFixture(t, firstDB, false, fixtureRow("00000001", firstNumber))
+	updateFixture(t, secondDB, false, fixtureRow("00000002", secondNumber))
+
+	logger := slog.New(slog.DiscardHandler)
+	first := cmd.New(http.DefaultClient, logger)
+	second := cmd.New(http.DefaultClient, logger)
+
+	var jsonOutput, textOutput bytes.Buffer
+
+	first.SetOut(&jsonOutput)
+	first.SetArgs([]string{"search", databaseFlag, firstDB, "--json", "--exact", firstNumber})
+	second.SetOut(&textOutput)
+	second.SetArgs([]string{"search", databaseFlag, secondDB, "--text", "200"})
+
+	if err := first.ExecuteContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := second.ExecuteContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if !json.Valid(jsonOutput.Bytes()) || !strings.Contains(jsonOutput.String(), firstNumber) {
+		t.Errorf("first search should return %s as JSON, got %q", firstNumber, &jsonOutput)
+	}
+
+	if json.Valid(textOutput.Bytes()) || !strings.Contains(textOutput.String(), secondNumber) {
+		t.Errorf("second search should return %s as text, got %q", secondNumber, &textOutput)
+	}
+}
+
+//nolint:paralleltest // Transaction logs use the process working directory.
 func TestUpdateProgressMessages(t *testing.T) {
 	initial := []string{updateStarted, downloading}
 	loaded := append(slices.Clone(initial),
@@ -57,9 +102,8 @@ func TestUpdateProgressMessages(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
-			configureUpdateCLI(t, test.withLog)
 
-			duringDownload, finished, err := captureCLIUpdate(t, test.fail)
+			duringDownload, finished, err := captureCLIUpdate(t, test.withLog, test.fail)
 			if (err != nil) != test.fail {
 				t.Fatalf("unexpected command error: %v", err)
 			}
@@ -77,45 +121,17 @@ func TestUpdateProgressMessages(t *testing.T) {
 	}
 }
 
-func configureUpdateCLI(t *testing.T, withLog bool) {
-	t.Helper()
-
-	command := updatedb.UpdateCmd
-	command.SetArgs([]string{"--db", progressDBPath, "--transaction-log=" + strconv.FormatBool(withLog)})
-	command.SetOut(io.Discard)
-	command.SetErr(io.Discard)
-	t.Cleanup(func() {
-		command.SetArgs(nil)
-		command.SetOut(nil)
-		command.SetErr(nil)
-	})
-
-	for _, name := range []string{"db", "transaction-log"} {
-		flag := command.Flags().Lookup(name)
-		value, changed := flag.Value.String(), flag.Changed
-
-		t.Cleanup(func() {
-			_ = flag.Value.Set(value)
-			flag.Changed = changed
-		})
-	}
-}
-
-func captureCLIUpdate(t *testing.T, fail bool) (string, string, error) {
+func captureCLIUpdate(t *testing.T, withLog, fail bool) (string, string, error) {
 	t.Helper()
 
 	var output bytes.Buffer
 
-	logger := slog.Default()
-
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
-	t.Cleanup(func() { slog.SetDefault(logger) })
+	logger := slog.New(slog.NewJSONHandler(&output, nil))
 
 	reachedDownload := make(chan struct{})
 	finishDownload := make(chan struct{})
 	fixture := archiveClient(t, fixtureHeader, fixtureRow("00000001", "100AA"))
-	client := http.DefaultClient
-	http.DefaultClient = &http.Client{Transport: fixtureTransport(func(req *http.Request) (*http.Response, error) {
+	client := &http.Client{Transport: fixtureTransport(func(req *http.Request) (*http.Response, error) {
 		close(reachedDownload)
 
 		select {
@@ -131,13 +147,16 @@ func captureCLIUpdate(t *testing.T, fail bool) (string, string, error) {
 		return fixture.Transport.RoundTrip(req)
 	})}
 
-	t.Cleanup(func() { http.DefaultClient = client })
+	command := cmd.New(client, logger)
+	command.SetArgs([]string{"update", databaseFlag, progressDBPath, "--transaction-log=" + strconv.FormatBool(withLog)})
+	command.SetOut(io.Discard)
+	command.SetErr(io.Discard)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- updatedb.UpdateCmd.ExecuteContext(ctx) }()
+	go func() { done <- command.ExecuteContext(ctx) }()
 
 	select {
 	case <-reachedDownload:

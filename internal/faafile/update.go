@@ -152,10 +152,21 @@ type UpdateResult struct {
 	LogPath string
 }
 
+// Updater refreshes SQLite snapshots using the supplied HTTP client and logger.
+type Updater struct {
+	client *http.Client
+	logger *slog.Logger
+}
+
+// NewUpdater creates an updater with the dependencies used for each refresh.
+func NewUpdater(client *http.Client, logger *slog.Logger) *Updater {
+	return &Updater{client: client, logger: logger}
+}
+
 // Update downloads and installs a fresh SQLite snapshot, optionally logging
 // changes to the working directory. A log publish error after the commit
 // leaves the prepared log available to the next update of the same database.
-func Update(ctx context.Context, client *http.Client, url, destination string, logChanges bool) (UpdateResult, error) {
+func (updater *Updater) Update(ctx context.Context, url, destination string, logChanges bool) (UpdateResult, error) {
 	started := time.Now()
 
 	path, err := filepath.Abs(destination)
@@ -171,28 +182,28 @@ func Update(ctx context.Context, client *http.Client, url, destination string, l
 		}
 	}
 
-	database, err := openUpdateDatabase(ctx, path)
+	database, err := updater.openUpdateDatabase(ctx, path)
 	if err != nil {
 		return UpdateResult{}, err
 	}
 	defer func() { _ = database.Close() }()
 
-	source, err := downloadSnapshot(ctx, client, url)
+	source, err := updater.downloadSnapshot(ctx, url)
 	if err != nil {
 		return UpdateResult{}, err
 	}
 	defer removeTempFile(source.file)
 
-	prepared, err := refreshDatabase(ctx, database, source, logDir, started)
+	prepared, err := updater.refreshDatabase(ctx, database, source, logDir, started)
 	if err != nil {
 		return UpdateResult{}, fmt.Errorf("refresh SQLite database %q: %w", path, err)
 	}
 
 	result := UpdateResult{Records: source.records, LogPath: prepared.finalPath}
 	if prepared.finalPath != "" {
-		slog.InfoContext(ctx, "publishing transaction log", "path", prepared.finalPath)
+		updater.logger.InfoContext(ctx, "publishing transaction log", "path", prepared.finalPath)
 
-		if err := finishPendingLog(ctx, database, prepared); err != nil {
+		if err := updater.finishPendingLog(ctx, database, prepared); err != nil {
 			return result, fmt.Errorf("database %q was updated; transaction log is pending at %q for %q: %w",
 				path, prepared.tempPath, prepared.finalPath, err)
 		}
@@ -201,7 +212,7 @@ func Update(ctx context.Context, client *http.Client, url, destination string, l
 	return result, nil
 }
 
-func openUpdateDatabase(ctx context.Context, path string) (*sql.DB, error) {
+func (updater *Updater) openUpdateDatabase(ctx context.Context, path string) (*sql.DB, error) {
 	database, err := sql.Open("sqlite", sqliteDSN(path, "rwc", "immediate"))
 	if err != nil {
 		return nil, fmt.Errorf("open SQLite database %q: %w", path, err)
@@ -212,7 +223,7 @@ func openUpdateDatabase(ctx context.Context, path string) (*sql.DB, error) {
 	// Recover a committed log before attempting a new download. Keep opening a
 	// missing database lazy so a failed download does not create a file.
 	if _, err := os.Stat(path); err == nil {
-		if err := finishPendingLog(ctx, database, pendingLog{}); err != nil {
+		if err := updater.finishPendingLog(ctx, database, pendingLog{}); err != nil {
 			_ = database.Close()
 
 			return nil, fmt.Errorf("recover previous transaction log: %w", err)
@@ -232,10 +243,10 @@ type normalizedSnapshot struct {
 	digest  string
 }
 
-func downloadSnapshot(ctx context.Context, client *http.Client, url string) (normalizedSnapshot, error) {
-	slog.InfoContext(ctx, "downloading FAA registration archive")
+func (updater *Updater) downloadSnapshot(ctx context.Context, url string) (normalizedSnapshot, error) {
+	updater.logger.InfoContext(ctx, "downloading FAA registration archive")
 
-	zipFile, zipSize, err := downloadToTempZip(ctx, client, url, downloadTimeout, maxArchiveSize)
+	zipFile, zipSize, err := downloadToTempZip(ctx, updater.client, url, downloadTimeout, maxArchiveSize)
 	if err != nil {
 		return normalizedSnapshot{}, err
 	}
@@ -251,7 +262,7 @@ func downloadSnapshot(ctx context.Context, client *http.Client, url string) (nor
 		return normalizedSnapshot{}, fmt.Errorf("create temporary CSV: %w", err)
 	}
 
-	slog.InfoContext(ctx, "extracting and normalizing FAA registrations")
+	updater.logger.InfoContext(ctx, "extracting and normalizing FAA registrations")
 
 	hash := sha256.New()
 

@@ -89,7 +89,7 @@ func TestSearchPageSnapshotBoundary(t *testing.T) {
 	duplicate := fixtureRow(first[30], second[0])
 	client := archiveClient(t, fixtureHeader, first, duplicate)
 
-	_, err := faafile.Update(t.Context(), client, fixtureURL, path, false)
+	_, err := newTestUpdater(client).Update(t.Context(), fixtureURL, path, false)
 	if err == nil || !strings.Contains(err.Error(), "UNIQUE constraint") {
 		t.Fatalf("expected the refresh to roll back, got %v", err)
 	}

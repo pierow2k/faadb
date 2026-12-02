@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -26,10 +27,11 @@ func TestLogPreparationFailureKeepsSnapshot(t *testing.T) {
 	t.Parallel()
 
 	database, path := recoveryFixture(t)
+	updater := recoveryUpdater()
 	started := time.Now()
 
 	replacement := snapshotFixture(t, replacementNumber)
-	if _, err := refreshDatabase(t.Context(), database, replacement,
+	if _, err := updater.refreshDatabase(t.Context(), database, replacement,
 		filepath.Join(filepath.Dir(path), "missing"), started); err == nil {
 		t.Fatal("refresh succeeded without a place to prepare the log")
 	}
@@ -39,7 +41,7 @@ func TestLogPreparationFailureKeepsSnapshot(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	if _, err := refreshDatabase(ctx, database, replacement, "", started); !errors.Is(err, context.Canceled) {
+	if _, err := updater.refreshDatabase(ctx, database, replacement, "", started); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected cancellation, got %v", err)
 	}
 
@@ -50,6 +52,7 @@ func TestInstallFailureRollsBackSnapshotAndPreparedLog(t *testing.T) {
 	t.Parallel()
 
 	database, path := recoveryFixture(t)
+	updater := recoveryUpdater()
 	ctx := t.Context()
 	// Reserve the name on another table so installation fails after replacing MASTER.
 	if _, err := database.ExecContext(ctx, `
@@ -64,7 +67,7 @@ func TestInstallFailureRollsBackSnapshotAndPreparedLog(t *testing.T) {
 	replacement := snapshotFixture(t, replacementNumber)
 	logDir := t.TempDir()
 
-	_, err := refreshDatabase(ctx, database, replacement, logDir, time.Now())
+	_, err := updater.refreshDatabase(ctx, database, replacement, logDir, time.Now())
 	if err == nil || !strings.Contains(err.Error(), "index master_n_number_nocase already exists") {
 		t.Fatalf("refresh should fail while creating the search index, got %v", err)
 	}
@@ -90,10 +93,11 @@ func TestRecoverCommittedLog(t *testing.T) {
 	t.Parallel()
 
 	database, path := recoveryFixture(t)
+	updater := recoveryUpdater()
 	ctx := t.Context()
 	dir := filepath.Dir(path)
 
-	prepared, err := refreshDatabase(ctx, database, snapshotFixture(t, replacementNumber), dir, time.Now())
+	prepared, err := updater.refreshDatabase(ctx, database, snapshotFixture(t, replacementNumber), dir, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +106,7 @@ func TestRecoverCommittedLog(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := finishPendingLog(ctx, database, prepared); err == nil {
+	if err := updater.finishPendingLog(ctx, database, prepared); err == nil {
 		t.Fatal("log publication unexpectedly replaced the conflicting directory")
 	}
 
@@ -117,12 +121,12 @@ func TestRecoverCommittedLog(t *testing.T) {
 	}
 
 	// The next update must recover the committed log before touching the network.
-	_, err = Update(ctx, http.DefaultClient, "http://[bad-url", path, false)
+	_, err = updater.Update(ctx, "http://[bad-url", path, false)
 	if err == nil || !strings.Contains(err.Error(), "create request") {
 		t.Fatalf("expected recovery followed by download error, got %v", err)
 	}
 
-	if err := finishPendingLog(ctx, database, prepared); err != nil {
+	if err := updater.finishPendingLog(ctx, database, prepared); err != nil {
 		t.Fatalf("repeat recovery: %v", err)
 	}
 
@@ -135,10 +139,11 @@ func TestLogPublicationPreservesSearchRevision(t *testing.T) {
 	t.Parallel()
 
 	database, path := recoveryFixture(t)
+	updater := recoveryUpdater()
 	ctx := t.Context()
 	source := snapshotFixture(t, replacementNumber)
 
-	prepared, err := refreshDatabase(ctx, database, source, filepath.Dir(path), time.Now())
+	prepared, err := updater.refreshDatabase(ctx, database, source, filepath.Dir(path), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +156,7 @@ func TestLogPublicationPreservesSearchRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := finishPendingLog(ctx, database, prepared); err != nil {
+	if err := updater.finishPendingLog(ctx, database, prepared); err != nil {
 		t.Fatal(err)
 	}
 
@@ -168,10 +173,11 @@ func TestRecoveryPreservesConflictingPublishedLog(t *testing.T) {
 	t.Parallel()
 
 	database, path := recoveryFixture(t)
+	updater := recoveryUpdater()
 	ctx := t.Context()
 	source := snapshotFixture(t, replacementNumber)
 
-	prepared, err := refreshDatabase(ctx, database, source, filepath.Dir(path), time.Now())
+	prepared, err := updater.refreshDatabase(ctx, database, source, filepath.Dir(path), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +187,7 @@ func TestRecoveryPreservesConflictingPublishedLog(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := finishPendingLog(ctx, database, prepared); !errors.Is(err, errInvalidLog) {
+	if err := updater.finishPendingLog(ctx, database, prepared); !errors.Is(err, errInvalidLog) {
 		t.Fatalf("publication error = %v, want invalid log error", err)
 	}
 
@@ -199,9 +205,11 @@ func TestRecoveryRejectsTruncatedPreparedLog(t *testing.T) {
 	t.Parallel()
 
 	database, path := recoveryFixture(t)
+	updater := recoveryUpdater()
 	ctx := t.Context()
 
-	prepared, err := refreshDatabase(ctx, database, snapshotFixture(t, replacementNumber), filepath.Dir(path), time.Now())
+	prepared, err := updater.refreshDatabase(ctx, database, snapshotFixture(t, replacementNumber),
+		filepath.Dir(path), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +218,7 @@ func TestRecoveryRejectsTruncatedPreparedLog(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := finishPendingLog(ctx, database, prepared); !errors.Is(err, errInvalidLog) {
+	if err := updater.finishPendingLog(ctx, database, prepared); !errors.Is(err, errInvalidLog) {
 		t.Fatalf("publishing truncated log = %v, want invalid log error", err)
 	}
 
@@ -259,6 +267,10 @@ func TestReserveLogFilenameCollision(t *testing.T) {
 	}
 }
 
+func recoveryUpdater() *Updater {
+	return NewUpdater(http.DefaultClient, slog.New(slog.DiscardHandler))
+}
+
 func recoveryFixture(t *testing.T) (*sql.DB, string) {
 	t.Helper()
 
@@ -271,8 +283,10 @@ func recoveryFixture(t *testing.T) (*sql.DB, string) {
 
 	t.Cleanup(func() { _ = database.Close() })
 
+	updater := recoveryUpdater()
 	initial := snapshotFixture(t, originalNumber)
-	if _, err := refreshDatabase(t.Context(), database, initial, "", time.Now()); err != nil {
+
+	if _, err := updater.refreshDatabase(t.Context(), database, initial, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 

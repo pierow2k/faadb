@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -90,10 +91,16 @@ func archiveClient(t *testing.T, header []string, rows ...[]string) *http.Client
 	})}
 }
 
+func newTestUpdater(client *http.Client) *faafile.Updater {
+	return faafile.NewUpdater(client, slog.New(slog.DiscardHandler))
+}
+
 func updateFixture(t *testing.T, dbPath string, logging bool, rows ...[]string) faafile.UpdateResult {
 	t.Helper()
 
-	result, err := faafile.Update(t.Context(), archiveClient(t, fixtureHeader, rows...), fixtureURL, dbPath, logging)
+	updater := newTestUpdater(archiveClient(t, fixtureHeader, rows...))
+
+	result, err := updater.Update(t.Context(), fixtureURL, dbPath, logging)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +354,7 @@ func TestUpdateRejectsInvalidSnapshot(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := faafile.Update(t.Context(), test.client, fixtureURL, path, false)
+			_, err := newTestUpdater(test.client).Update(t.Context(), fixtureURL, path, false)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("got %v, want an error containing %q", err, test.want)
 			}
@@ -388,7 +395,7 @@ func TestConcurrentLoggedUpdates(t *testing.T) {
 		go func() {
 			<-start
 
-			result, err := faafile.Update(t.Context(), client, fixtureURL, path, true)
+			result, err := newTestUpdater(client).Update(t.Context(), fixtureURL, path, true)
 			completed <- completedUpdate{result, err}
 		}()
 	}

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,14 +43,14 @@ type registrationChange struct {
 	After     *Record `json:"after,omitempty"`
 }
 
-func prepareChangeLog(
+func (updater *Updater) prepareChangeLog(
 	ctx context.Context, transaction *sql.Tx, hasPrevious, changed bool, dir string, started time.Time,
 ) (pendingLog, error) {
 	if dir == "" {
 		return pendingLog{}, nil
 	}
 
-	slog.InfoContext(ctx, "preparing transaction log")
+	updater.logger.InfoContext(ctx, "preparing transaction log")
 
 	file, log, err := reserveLog(ctx, dir, started)
 	if err != nil {
@@ -136,7 +135,7 @@ func reserveLog(ctx context.Context, dir string, started time.Time) (*os.File, p
 	}
 }
 
-func finishPendingLog(ctx context.Context, database *sql.DB, expected pendingLog) error {
+func (updater *Updater) finishPendingLog(ctx context.Context, database *sql.DB, expected pendingLog) error {
 	transaction, err := beginUpdate(ctx, database)
 	if err != nil {
 		return fmt.Errorf("begin log publication: %w", err)
@@ -148,7 +147,7 @@ func finishPendingLog(ctx context.Context, database *sql.DB, expected pendingLog
 		return err
 	}
 
-	if err := publishStoredLog(ctx, transaction, state, expected); err != nil {
+	if err := updater.publishStoredLog(ctx, transaction, state, expected); err != nil {
 		return err
 	}
 
@@ -159,7 +158,9 @@ func finishPendingLog(ctx context.Context, database *sql.DB, expected pendingLog
 	return nil
 }
 
-func publishStoredLog(ctx context.Context, transaction *sql.Tx, state updateState, expected pendingLog) error {
+func (updater *Updater) publishStoredLog(
+	ctx context.Context, transaction *sql.Tx, state updateState, expected pendingLog,
+) error {
 	if expected.finalPath != "" && expected != state.log {
 		// A concurrent update may have recovered our log before we acquired the lock.
 		return expected.verify(expected.finalPath, "published")
@@ -170,7 +171,7 @@ func publishStoredLog(ctx context.Context, transaction *sql.Tx, state updateStat
 	}
 
 	if expected.finalPath == "" {
-		slog.InfoContext(ctx, "recovering pending transaction log", "path", state.log.finalPath)
+		updater.logger.InfoContext(ctx, "recovering pending transaction log", "path", state.log.finalPath)
 	}
 
 	if err := state.log.publish(); err != nil {

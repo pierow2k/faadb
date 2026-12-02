@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -162,7 +161,7 @@ func validateExistingMaster(ctx context.Context, transaction *sql.Tx) (bool, err
 	return true, nil
 }
 
-func refreshDatabase(
+func (updater *Updater) refreshDatabase(
 	ctx context.Context, database *sql.DB, source normalizedSnapshot, logDir string, started time.Time,
 ) (pendingLog, error) {
 	if source.records == 0 {
@@ -176,12 +175,12 @@ func refreshDatabase(
 
 	proposed := updateState{csvBytes: info.Size(), csvDigest: source.digest}
 
-	prepared, complete, err := applySnapshot(ctx, database, proposed, false, logDir, started)
+	prepared, complete, err := updater.applySnapshot(ctx, database, proposed, false, logDir, started)
 	if err != nil || complete {
 		return prepared, err
 	}
 
-	slog.InfoContext(ctx, "loading registrations into SQLite", "aircraft records", source.records)
+	updater.logger.InfoContext(ctx, "loading registrations into SQLite", "aircraft records", source.records)
 
 	stageDir, err := os.MkdirTemp("", "faadb-staging-")
 	if err != nil {
@@ -206,7 +205,7 @@ func refreshDatabase(
 	}
 	defer detachStagingDatabase(ctx, connection)
 
-	prepared, _, err = applySnapshot(ctx, connection, proposed, true, logDir, started)
+	prepared, _, err = updater.applySnapshot(ctx, connection, proposed, true, logDir, started)
 
 	return prepared, err
 }
@@ -250,7 +249,7 @@ func buildStagingDatabase(ctx context.Context, path string, source io.ReadSeeker
 	return nil
 }
 
-func applySnapshot(
+func (updater *Updater) applySnapshot(
 	ctx context.Context, database transactionStarter, proposed updateState, staged bool, logDir string, started time.Time,
 ) (pendingLog, bool, error) {
 	transaction, err := beginUpdate(ctx, database)
@@ -260,7 +259,7 @@ func applySnapshot(
 	defer func() { _ = transaction.Rollback() }()
 
 	// Another updater may have installed a snapshot while we downloaded or staged.
-	previous, exists, err := refreshBase(ctx, transaction, proposed.csvBytes)
+	previous, exists, err := updater.refreshBase(ctx, transaction, proposed.csvBytes)
 	if err != nil {
 		return pendingLog{}, false, err
 	}
@@ -272,15 +271,15 @@ func applySnapshot(
 	}
 
 	if unchanged {
-		slog.InfoContext(ctx, "registration snapshot unchanged")
+		updater.logger.InfoContext(ctx, "registration snapshot unchanged")
 	}
 
-	prepared, err := prepareChangeLog(ctx, transaction, exists, !unchanged, logDir, started)
+	prepared, err := updater.prepareChangeLog(ctx, transaction, exists, !unchanged, logDir, started)
 	if err != nil {
 		return pendingLog{}, false, fmt.Errorf("prepare transaction log: %w", err)
 	}
 
-	if err := commitSnapshot(ctx, transaction, previous, proposed, prepared, unchanged); err != nil {
+	if err := updater.commitSnapshot(ctx, transaction, previous, proposed, prepared, unchanged); err != nil {
 		if prepared.tempPath != "" {
 			_ = os.Remove(prepared.tempPath)
 		}
@@ -291,13 +290,15 @@ func applySnapshot(
 	return prepared, true, nil
 }
 
-func refreshBase(ctx context.Context, transaction *sql.Tx, csvBytes int64) (updateState, bool, error) {
+func (updater *Updater) refreshBase(
+	ctx context.Context, transaction *sql.Tx, csvBytes int64,
+) (updateState, bool, error) {
 	state, err := readUpdateState(ctx, transaction)
 	if err != nil {
 		return updateState{}, false, err
 	}
 
-	if err := publishStoredLog(ctx, transaction, state, pendingLog{}); err != nil {
+	if err := updater.publishStoredLog(ctx, transaction, state, pendingLog{}); err != nil {
 		return updateState{}, false, fmt.Errorf("recover previous transaction log: %w", err)
 	}
 
@@ -310,12 +311,12 @@ func refreshBase(ctx context.Context, transaction *sql.Tx, csvBytes int64) (upda
 	return state, exists, err
 }
 
-func commitSnapshot(
+func (updater *Updater) commitSnapshot(
 	ctx context.Context, transaction *sql.Tx, previous, proposed updateState, prepared pendingLog, unchanged bool,
 ) error {
 	switch {
 	case !unchanged:
-		slog.InfoContext(ctx, "installing SQLite snapshot")
+		updater.logger.InfoContext(ctx, "installing SQLite snapshot")
 
 		proposed.log = prepared
 		proposed.revision = rand.Text()

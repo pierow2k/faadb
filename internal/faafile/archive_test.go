@@ -59,7 +59,7 @@ func TestUpdateRejectsBadArchives(t *testing.T) {
 			path := filepath.Join(t.TempDir(), faafile.DefaultDatabasePath)
 			client := archiveBodyClient(test.body)
 
-			_, err := faafile.Update(t.Context(), client, fixtureURL, path, false)
+			_, err := newTestUpdater(client).Update(t.Context(), fixtureURL, path, false)
 			if !errors.Is(err, test.want) {
 				t.Errorf("update error = %v, want %v", err, test.want)
 			}
@@ -92,7 +92,7 @@ func TestUpdateRejectsIncompatibleDatabase(t *testing.T) {
 
 			client := archiveClient(t, fixtureHeader, fixtureRow("00000001", "100AA"))
 
-			_, err := faafile.Update(t.Context(), client, fixtureURL, path, false)
+			_, err := newTestUpdater(client).Update(t.Context(), fixtureURL, path, false)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("update error = %v, want %q", err, test.want)
 			}

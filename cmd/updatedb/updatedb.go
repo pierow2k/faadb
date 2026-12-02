@@ -15,42 +15,43 @@ import (
 
 const dataFileURL = "https://registry.faa.gov/database/ReleasableAircraft.zip"
 
-var (
-	databasePath   string
-	transactionLog bool
-)
+// New constructs the update command with its own dependencies and flags.
+func New(client *http.Client, logger *slog.Logger) *cobra.Command {
+	updater := faafile.NewUpdater(client, logger)
 
-// UpdateCmd downloads the FAA registration data and refreshes the SQLite database.
-var UpdateCmd = &cobra.Command{
-	Use:   "update",
-	Short: "Download FAA registrations and refresh the SQLite database",
-	Example: `  faadb update
+	var databasePath string
+
+	var transactionLog bool
+
+	command := &cobra.Command{
+		Use:   "update",
+		Short: "Download FAA registrations and refresh the SQLite database",
+		Example: `  faadb update
   faadb update --db ./registrations.sqlite --transaction-log`,
-	Args: cobra.NoArgs,
-	RunE: runFunction,
-}
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
 
-func init() {
-	UpdateCmd.Flags().StringVar(&databasePath, "db", faafile.DefaultDatabasePath, "Path to the registration database")
-	UpdateCmd.Flags().BoolVar(&transactionLog, "transaction-log", false, "Write changes to a timestamped JSON Lines file")
-}
+			logger.InfoContext(ctx, "starting database update", "path", databasePath)
 
-func runFunction(cmd *cobra.Command, _ []string) error {
-	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+			result, err := updater.Update(ctx, dataFileURL, databasePath, transactionLog)
+			if err != nil {
+				return fmt.Errorf("update FAA registrations: %w", err)
+			}
 
-	slog.InfoContext(ctx, "starting database update", "path", databasePath)
+			logger.InfoContext(ctx, "database updated", "path", databasePath, "aircraft records", result.Records)
 
-	result, err := faafile.Update(ctx, http.DefaultClient, dataFileURL, databasePath, transactionLog)
-	if err != nil {
-		return fmt.Errorf("update FAA registrations: %w", err)
+			if result.LogPath != "" {
+				logger.InfoContext(ctx, "transaction log written", "path", result.LogPath)
+			}
+
+			return nil
+		},
 	}
 
-	slog.Info("database updated", "path", databasePath, "aircraft records", result.Records)
+	command.Flags().StringVar(&databasePath, "db", faafile.DefaultDatabasePath, "Path to the registration database")
+	command.Flags().BoolVar(&transactionLog, "transaction-log", false, "Write changes to a timestamped JSON Lines file")
 
-	if result.LogPath != "" {
-		slog.Info("transaction log written", "path", result.LogPath)
-	}
-
-	return nil
+	return command
 }

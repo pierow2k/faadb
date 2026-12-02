@@ -42,14 +42,14 @@ type config struct {
 	writeTimeout   time.Duration // Timeout for writing response
 }
 
-// cfg is the global configuration instance for the application.
-var cfg config
+// New constructs the server command with its own flags.
+func New(logger *slog.Logger) *cobra.Command {
+	var cfg config
 
-// ServerCmd is the server sub-command for the faadb application.
-var ServerCmd = &cobra.Command{
-	Use:   "server",
-	Short: "Starts the faadb HTTP API server",
-	Long: `The server command starts the faadb HTTP API server.
+	command := &cobra.Command{
+		Use:   "server",
+		Short: "Starts the faadb HTTP API server",
+		Long: `The server command starts the faadb HTTP API server.
 
 The server provides a RESTful interface for network lookup operations. It supports
 configurable bind address, port, and timeout settings. Trusted proxy configuration
@@ -57,7 +57,7 @@ is available for proper client IP extraction when deployed behind a reverse prox
 
 The server handles graceful shutdown on SIGINT and SIGTERM signals, allowing
 in-flight requests to complete before terminating.`,
-	Example: `  faadb server
+		Example: `  faadb server
   faadb server --port 80
   faadb server --address 192.168.1.20 --port 443
   faadb server --trust 192.168.1.0/24,10.0.0.0/8
@@ -65,31 +65,37 @@ in-flight requests to complete before terminating.`,
   faadb server --debug
   faadb server --read-timeout 30s --write-timeout 30s
 `,
-	RunE: runFunction,
-}
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
 
-// init registers command-line flags for the server command.
-func init() {
-	ServerCmd.Flags().StringVar(&cfg.dbPath, "db", faafile.DefaultDatabasePath, "Path to the registration SQLite database")
-	ServerCmd.Flags().StringVarP(&cfg.serverAddress, "address", "a", defaultServerAddress, "Server address.")
-	ServerCmd.Flags().BoolVarP(&cfg.debugMode, "debug", "d", false, "Run server in debug mode.")
-	ServerCmd.Flags().StringVarP(&cfg.serverPort, "port", "p", defaultServerPort, "Server port.")
-	ServerCmd.Flags().DurationVarP(&cfg.readTimeout, "read-timeout", "r", readTimeout, "Read timeout.")
-	ServerCmd.Flags().StringVarP(
+			return cfg.run(ctx, logger)
+		},
+	}
+
+	command.Flags().StringVar(&cfg.dbPath, "db", faafile.DefaultDatabasePath, "Path to the registration SQLite database")
+	command.Flags().StringVarP(&cfg.serverAddress, "address", "a", defaultServerAddress, "Server address.")
+	command.Flags().BoolVarP(&cfg.debugMode, "debug", "d", false, "Run server in debug mode.")
+	command.Flags().StringVarP(&cfg.serverPort, "port", "p", defaultServerPort, "Server port.")
+	command.Flags().DurationVarP(&cfg.readTimeout, "read-timeout", "r", readTimeout, "Read timeout.")
+	command.Flags().StringVarP(
 		&cfg.trustedProxies, "trust", "t", defaultTrustedProxies, "Comma-separated trusted proxy IPs or CIDRs, or none.",
 	)
-	ServerCmd.Flags().DurationVarP(&cfg.writeTimeout, "write-timeout", "w", writeTimeout, "Write timeout.")
+	command.Flags().DurationVarP(&cfg.writeTimeout, "write-timeout", "w", writeTimeout, "Write timeout.")
+
+	return command
 }
 
-// runFunction executes the server command logic. It initializes the HTTP
-// server, configures graceful shutdown handling, and blocks until a
-// termination signal is received or the server fails to start.
-func runFunction(_ *cobra.Command, _ []string) error {
+func (cfg config) run(ctx context.Context, logger *slog.Logger) error {
+	if ctx.Err() != nil {
+		return nil
+	}
+
 	// Initialize and configure the Gin engine with API endpoints.
 	router := server.New(cfg.debugMode, cfg.dbPath)
 
 	if err := server.SetTrustedProxies(router, cfg.trustedProxies); err != nil {
-		slog.Error("trusted proxy configuration failed", "error", err)
+		logger.ErrorContext(ctx, "trusted proxy configuration failed", "error", err)
 
 		return fmt.Errorf("trusted proxy configuration failed: %w", err)
 	}
@@ -104,35 +110,45 @@ func runFunction(_ *cobra.Command, _ []string) error {
 		WriteTimeout:      cfg.writeTimeout,
 	}
 
-	// Use a buffered channel to allow the goroutine to exit without blocking
-	// if the caller is not reading from the channel.
-	serverErr := make(chan error, 1)
-
-	go func() {
-		slog.Info("server", "address", addr)
-
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			serverErr <- err
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	if err != nil {
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			return nil
 		}
-	}()
 
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-
-	// Block until a signal is received or the server fails to start.
-	select {
-	case err := <-serverErr:
 		return fmt.Errorf("failed to start server: %w", err)
-	case sig := <-quit:
-		slog.Info("shutting down server", "signal", sig)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), gracefulShutdownTimeout)
+	logger.InfoContext(ctx, "server", "address", addr)
+
+	serverErr := make(chan error, 1)
+	go func() { serverErr <- srv.Serve(listener) }()
+
+	select {
+	case err := <-serverErr:
+		return serveError(err)
+	case <-ctx.Done():
+		logger.InfoContext(ctx, "shutting down server", "reason", context.Cause(ctx))
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gracefulShutdownTimeout)
 	defer cancel()
 
-	if err := srv.Shutdown(ctx); err != nil {
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		_ = srv.Close()
+
+		<-serverErr
+
 		return fmt.Errorf("server shutdown failed: %w", err)
 	}
 
-	return nil
+	return serveError(<-serverErr)
+}
+
+func serveError(err error) error {
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+
+	return fmt.Errorf("server failed: %w", err)
 }
