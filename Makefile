@@ -3,7 +3,7 @@
 
 # Build configuration
 ifndef VERSION
-VERSION			:= v0.0.1
+VERSION			:= v0.0.2
 endif
 
 DIST_DIR		?= ./dist
@@ -298,7 +298,7 @@ source: # @HELP Archives tracked files outside site/
 .PHONY: swag
 swag: # @HELP Update Swagger documentation using `swag init`
 	$(info ${MESSAGE_PREFIX} Generating Swagger documentation in $(SWAGGER_DOCS))
-	@go run github.com/swaggo/swag/cmd/swag@$(SWAG_VERSION) init -g "$(SWAGGER_SOURCE)" -o "$(SWAGGER_DOCS)"
+	@go run github.com/swaggo/swag/cmd/swag@$(SWAG_VERSION) init -g "$(SWAGGER_SOURCE)" -o "$(SWAGGER_DOCS)" --outputTypes json,yaml
 	@printf '\n' >> "$(SWAGGER_DOCS)/swagger.json"
 
 .PHONY: test

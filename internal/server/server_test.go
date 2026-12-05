@@ -288,9 +288,24 @@ func TestSwaggerRoute(t *testing.T) {
 	response := request(t, router, "/swagger/doc.json")
 
 	var spec struct {
-		Paths map[string]map[string]json.RawMessage `json:"paths"`
+		Host     json.RawMessage                       `json:"host"`
+		Schemes  json.RawMessage                       `json:"schemes"`
+		BasePath string                                `json:"basePath"`
+		Paths    map[string]map[string]json.RawMessage `json:"paths"`
 	}
 	decodeResponse(t, response, http.StatusOK, &spec)
+
+	if spec.Host != nil {
+		t.Errorf("Swagger response includes host %s, want the documentation host", spec.Host)
+	}
+
+	if spec.Schemes != nil {
+		t.Errorf("Swagger response includes schemes %s, want the documentation scheme", spec.Schemes)
+	}
+
+	if spec.BasePath != "/" {
+		t.Errorf("Swagger base path = %q, want /", spec.BasePath)
+	}
 
 	if len(spec.Paths[aircraftSearchPath]["get"]) == 0 {
 		t.Error("Swagger response is missing GET /search")

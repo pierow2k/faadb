@@ -23,7 +23,6 @@ import (
 // @version 1.0
 // @description API for searching FAA aircraft registration data by N-number
 //
-// @host localhost:8080
 // @BasePath /
 //
 // @license.name MIT
