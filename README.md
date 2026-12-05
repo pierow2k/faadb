@@ -3,7 +3,7 @@
 
 <div align="center">
 
-![faadb Banner](./assets/faadb.png)
+![faadb Banner](./assets/faadb.jpg)
 **Fast, offline FAA aircraft registration lookup from the command line or API.**
 
 </div>
