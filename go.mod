@@ -4,7 +4,7 @@ go 1.26.11
 
 require (
 	github.com/gin-gonic/gin v1.12.0
-	github.com/jedib0t/go-pretty/v6 v6.9.4
+	github.com/jedib0t/go-pretty/v6 v6.9.5
 	github.com/spf13/cobra v1.10.2
 	github.com/swaggo/files v1.0.1
 	github.com/swaggo/gin-swagger v1.6.1
