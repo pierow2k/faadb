@@ -3,7 +3,7 @@
 
 # Build configuration
 ifndef VERSION
-VERSION			:= v0.0.2
+VERSION			:= v0.0.3
 endif
 
 DIST_DIR		?= ./dist
