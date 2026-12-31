@@ -3,7 +3,7 @@ module github.com/pierow2k/faadb
 go 1.26.12
 
 require (
-	github.com/gin-gonic/gin v1.12.0
+	github.com/gin-gonic/gin v1.13.0
 	github.com/jedib0t/go-pretty/v6 v6.9.6
 	github.com/spf13/cobra v1.10.2
 	github.com/swaggo/files v1.0.1
